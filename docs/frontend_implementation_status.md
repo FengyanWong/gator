@@ -564,3 +564,4 @@ Newest last. Each entry's heading in the log also gives its date, its session an
 | 7.484 | A write sent by another site's page is refused; eight tests freed of their machine; the page's unit tests and a weekly run on GitHub; FastAPI 0.133 and Starlette 1.7 at least; records 7.482 and 7.483 seen on GitHub |
 | 7.485 | Three cross-site gaps closed: the local Agent's first status request, framing, the documentation pages; the record log rolled over; the push to `main` refused |
 | 7.486 | The pause timing test made deterministic: one lane for one cancelled candidate, both lanes held for two; the engine was right |
+| 7.487 | The four other timing tests: fixed deadlines made bounds for a hang, the four-simulator overlap made certain; a sixth timing test fixed |

@@ -767,3 +767,5 @@ One row per commit, newest last.
 | `5b7b063` | 11-24 22:30 | 7.485 | Server: the local Agent's first status request, framing and the documentation pages closed to other sites (record 7.485) |
 | `1321609` | 11-24 22:31 | 7.485 | Record 7.485: three cross-site gaps closed (the local Agent's first status request, framing, the documentation pages); the record log rolled over; the push to main refused |
 | `94a09ae` | 11-25 00:44 | 7.486 | Tests: the pause timing test made deterministic, one lane for one cancelled candidate and both lanes held for two (record 7.486) |
+| `be9806f` | 11-25 00:44 | 7.486 | Record 7.486: the pause timing test made deterministic; the engine was right |
+| `98e0b17` | 11-29 19:38 | 7.487 | Tests: the four other timing tests given bounds for a hang, the four-simulator overlap made certain, a sixth timing test fixed (record 7.487) |

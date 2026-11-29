@@ -343,6 +343,13 @@ def test_the_run_list_reads_each_status_once_and_the_model_list_no_manifest(two_
 
 
 # ---- the source digest and a start's code facts ---------------------------------------------------------------------
+def _join_digest_refreshes():
+    """Wait for every refresh thread of the source digest (run_index._refresh_source_digest) to end."""
+    for thread in threading.enumerate():
+        if thread.name == 'gator-source-digest':
+            thread.join(60)
+
+
 def test_the_source_digest_is_hashed_again_in_a_thread_once_known(monkeypatch):
     import analog_optimizer.training.sac as sac
     values, release = iter(['first', 'second']), threading.Event()
@@ -351,25 +358,22 @@ def test_the_source_digest_is_hashed_again_in_a_thread_once_known(monkeypatch):
         """Return scripted digests while holding the second calculation for the concurrency check."""
         value = next(values)
         if value == 'second':
-            release.wait(5)
+            release.wait(60)
         return value
     # A refresh that the test before started - its last run list, when this process's digest was over 30 s old - hashes
     # the real sources in a thread. It has to end before this test puts its own state in place, or its answer lands there
-    # (record 7.478: one failure in a full run on a busy machine; the code from before that record does the same).
-    for _ in range(1000):
-        if not run_index._SOURCE_DIGEST['refreshing']:
-            break
-        time.sleep(0.01)
+    # (record 7.478: one failure in a full run on a busy machine; the code from before that record does the same). The
+    # thread is waited for itself, not for a flag within 10 s (record 7.487).
+    _join_digest_refreshes()
     monkeypatch.setattr(sac, 'source_digest', digest)
     monkeypatch.setattr(run_index, '_SOURCE_DIGEST', dict(value=None, at=0.0, refreshing=False))
-    assert run_index.current_source_digest() == 'first'                         # the first one: hashed at once
-    assert run_index.current_source_digest(max_age=0.0) == 'first'              # older: answered at once, hashed in a thread
-    assert run_index._SOURCE_DIGEST['refreshing'] and run_index.current_source_digest(max_age=0.0) == 'first'   # one thread at a time
-    release.set()
-    for _ in range(200):
-        if not run_index._SOURCE_DIGEST['refreshing']:
-            break
-        time.sleep(0.01)
+    try:
+        assert run_index.current_source_digest() == 'first'                     # the first one: hashed at once
+        assert run_index.current_source_digest(max_age=0.0) == 'first'          # older: answered at once, hashed in a thread
+        assert run_index._SOURCE_DIGEST['refreshing'] and run_index.current_source_digest(max_age=0.0) == 'first'   # one thread at a time
+    finally:                                     # a failure above must not leave this test's thread to write in later
+        release.set()
+        _join_digest_refreshes()                                                # the thread, not a 2 s window
     assert run_index.current_source_digest() == 'second'
 
 

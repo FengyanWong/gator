@@ -97,9 +97,10 @@ every Monday on the newest commit of `main`, to catch a new release of a library
 a schedule works only from the file on `main`, and GitHub switches it off after 60 days without activity in the
 repository ("Enable workflow" on the Actions tab). When the README's install or test commands, the `test:unit` script
 in `frontend/package.json`, the extras in `pyproject.toml` or `constraints.txt` change, change `tests.yml` in the same
-commit. Its second test step runs the tests that failed once more, one at a time, because a few tests fail by timing
-on a busy machine (records 7.196 and 7.437); it keeps `--dist loadgroup`, without which `--last-failed` does not find
-a grouped test again and passes without running it. Pushing a changed workflow file needs a token with the `workflow`
-scope (`gh auth status`). `CITATION.cff` says how to cite GATOR: keep it and the README's "Citing and licence" saying
-the same. The version in `pyproject.toml` stays 0.1.0 as long as `src/analog_optimizer/__init__.py` says 0.1.0: that
-file is under the source digest.
+commit. Its second test step runs the tests that failed once more, one at a time, because a few tests failed by timing
+on a busy machine (records 7.196 and 7.437; records 7.486 and 7.487 removed the five known causes, and the step stays
+for the next one); it keeps `--dist loadgroup`, without which `--last-failed` does not find a grouped test again and
+passes without running it. Pushing a changed workflow file needs a token with the `workflow` scope (`gh auth status`).
+`CITATION.cff` says how to cite GATOR: keep it and the README's "Citing and licence" saying the same. The version in
+`pyproject.toml` stays 0.1.0 as long as `src/analog_optimizer/__init__.py` says 0.1.0: that file is under the source
+digest.

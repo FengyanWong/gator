@@ -380,6 +380,21 @@ def _process_record(store, context, worker):
         assert store.call('finish', key, result(i / 10)) == ack
 
 
+# How long a spawned child may take. It is a fresh interpreter with the real os.fsync (conftest's cheap one reaches only
+# the test process), and on a loaded machine one outlasted the 30 s it was given where it takes 0.35 s alone (record
+# 7.437): the bound is for a hang, not for speed (record 7.487).
+CHILD_SECONDS = 300
+
+
+def _joined(process):
+    """Wait up to CHILD_SECONDS for a spawned child; one still running then is killed, so it cannot hold up the exit."""
+    process.join(CHILD_SECONDS)
+    if process.is_alive():
+        process.kill()
+        process.join()
+    return process.exitcode
+
+
 def test_spawned_process_workers_share_one_writer(opamp, tmp_path):
     import multiprocessing
     from analog_optimizer.recording import start_service
@@ -390,8 +405,7 @@ def test_spawned_process_workers_share_one_writer(opamp, tmp_path):
         for process in processes:
             process.start()
         for process in processes:
-            process.join(30)
-            assert process.exitcode == 0
+            assert _joined(process) == 0
         assert proxy.call('read', 'run', context[0])['summary']['evaluations'] == 15
         for row in proxy.call('read', 'evaluations'):
             assert unpack(row['request'])['worker_id'] == row['id'].split('-')[0]
@@ -480,8 +494,7 @@ def test_abnormal_process_exit_keeps_commits_and_pending(opamp, tmp_path):
     root = tmp_path / 'crash'
     process = multiprocessing.get_context('spawn').Process(target=_crash_after_commit, args=(root, opamp))
     process.start()
-    process.join(30)
-    assert process.exitcode == 23
+    assert _joined(process) == 23
     with ExperimentStore(root) as recovered:
         assert recovered.call('read', 'evaluation', 'committed')['result']['metrics']['score'] == .96
         assert [r['id'] for r in recovered.call('pending')] == ['pending']

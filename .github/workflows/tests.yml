@@ -13,10 +13,11 @@
 # - The page's unit tests: Node.js runs the two test files by itself, in under a second. It reads the page's
 #   TypeScript sources as they are, which a recent Node.js does (24 here, and 22.23 when tried). Older ones cannot,
 #   among them the 18 and 20 that the README allows for the build, which is why the step is not among the README's.
-# - The second test step: a few tests are known to fail by timing when the machine is busy (records 7.196 and
-#   7.437 name five; record 7.483 saw two of them fail), and this machine has four processors for four test
-#   processes. So the tests that failed are run once more, one at a time. A test that really fails, fails there
-#   too, and the run is red. A run that needed the second step shows a warning.
+# - The second test step: a few tests failed by timing when the machine was busy (records 7.196 and 7.437 name
+#   five; record 7.483 saw two of them fail), and this machine has four processors for four test processes. So the
+#   tests that failed are run once more, one at a time. A test that really fails, fails there too, and the run is
+#   red. A run that needed the second step shows a warning. Records 7.486 and 7.487 removed the five known causes;
+#   the step stays for the next one.
 name: Tests
 
 on:

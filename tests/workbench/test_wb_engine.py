@@ -411,7 +411,12 @@ def test_forced_cancel_records_unfinished_evaluations_as_charged(tmp_path):
     assert s['termination']['forced'] and not s['termination']['normal_completion']
     assert len(evaluations) == s['totals']['candidate_evaluations_charged']    # started => charged => recorded
     cancelled = [e for e in evaluations if e['status'] == 'cancelled']
-    assert cancelled and all(not e['valid'] and 'unknown' in e['diagnostics'] for e in cancelled)
+    # Lane 1's held step is cancelled while it runs: its remote state is unknown. Lane 0's candidate, when it saw the stop
+    # file between its dispatch and its launch before the engine looked at that lane, was stopped before its launch
+    # (record 7.135): cancelled too, in its own words. Seen once under a full regression's load (record 7.487).
+    assert '1' in {e['worker_id'] for e in cancelled if 'unknown' in e['diagnostics']}
+    assert all(not e['valid'] and ('unknown' in e['diagnostics'] or 'stopped before nominal evaluation' in e['diagnostics'])
+               for e in cancelled)
     assert s['censoring']['status'] == 'right_censored' and s['output']['completeness'] == 'partial'
 
 

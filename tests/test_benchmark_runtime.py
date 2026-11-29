@@ -103,9 +103,15 @@ def test_benchmark_cli_recording_and_parallel_budget(tmp_path):
         '--seeds', '17', '29', '--encoders', 'gatv2', '--hidden-dim', '16', '--heads', '2', '--layers', '1',
         '--pretrain-steps', '2', '--test-steps', '2', '--max-calls', '76', '--max-workers', '2',
         '--recording-root', str(tmp_path/'records'), '--recording-config', str(config),
-        '--history-limit', '1', '--output', str(tmp_path/'output')]
-    result = subprocess.run(command, capture_output=True, text=True, timeout=90)
+        '--history-limit', '1', '--output', str(tmp_path/'output'),
+        # The records' clean-up passed its default 10 s on a loaded machine (records 7.437, 7.483); the same option also
+        # bounds the workers' shutdown. The test is about the recording and the budget, not about speed (record 7.487).
+        '--shutdown-timeout-seconds', '120']
+    result = subprocess.run(command, capture_output=True, text=True, timeout=600)
     assert result.returncode == 0, result.stdout + result.stderr
     report = json.loads(next((tmp_path/'output').glob('*/report.json')).read_text())
     assert report['completed'] and report['calls'] == report['planned_calls'] == 76
     assert report['worker_count'] == 2 and Path(report['summary_path']).exists()
+    # each seed worker stopped by itself: one terminated at the deadline would otherwise pass unseen (record 7.487)
+    assert len(report['worker_shutdown']) == 2 and all(
+        r['state'] == 'closed' and not r['forced'] for r in report['worker_shutdown'])

@@ -158,6 +158,27 @@ class OfflinePreparationFactory:
         return OfflinePreparationBackend(self.config, self.circuit)
 
 
+FIRST_WAVE = 4                  # the lanes of the one test that uses OfflineLane
+_FIRST_WAVE_MET = False         # per lane process (each lane is a process of its own): set by its first simulation
+
+
+def meet_the_first_wave(state_root, timeout=120.0):
+    """A lane's first simulation waits until the first simulation of every lane has started: the four overlap by
+    construction, not because the serial preparation of the other three fitted into one 0.6 s hold (record 7.487). A
+    scheduler that ran fewer than four simulators at once would never let the last one start: the wait would end at
+    the timeout, and the test's peak check would fail."""
+    global _FIRST_WAVE_MET
+    if _FIRST_WAVE_MET:
+        return
+    _FIRST_WAVE_MET = True
+    folder = Path(state_root) / 'first-wave'
+    folder.mkdir(exist_ok=True)
+    (folder / str(os.getpid())).touch()
+    deadline = time.monotonic() + timeout
+    while len(list(folder.iterdir())) < FIRST_WAVE and time.monotonic() < deadline:
+        time.sleep(0.01)
+
+
 class OfflineLane(NativeCandidateBackend):
     """A native lane fake that checks prepared assignments and returns delayed synthetic measurements."""
     def connect(self):
@@ -176,6 +197,7 @@ class OfflineLane(NativeCandidateBackend):
         """Validate the prepared graph and return an injected result while recording a simulated job interval."""
         begin = time.time()
         self.get_circuit_graph(request.netlist)
+        meet_the_first_wave(self.config.state_root)
         # Hold the simulator open while the next candidate is prepared.
         time.sleep(.6)
         result_root = request.work_root / request.netlist.job_id
@@ -216,6 +238,7 @@ def test_serial_native_preparation_overlaps_four_simulators_with_independent_rep
     from analog_optimizer.training.sac import SACLearner
     from analog_optimizer.training.replay import ReplayBuffer
     from analog_optimizer.backends import native_preparation
+    from analog_optimizer.training.workers import WorkerLimits
     monkeypatch.setattr(native_preparation, 'BridgePreparationFactory', OfflinePreparationFactory)
     torch.set_num_threads(1)
     env = tmp_path / 'env'
@@ -239,8 +262,10 @@ def test_serial_native_preparation_overlaps_four_simulators_with_independent_rep
             stack.callback(store.close)
             recorder = RunRecorder(store, store.call('run', {}))
             # Keep an in-memory replay here so lane-specific transitions can be audited below.
+        # Closing a lane (its restoration, its durable journals) took longer than its default 10 s deadline on a loaded
+        # machine (records 7.446, 7.447): the test is about the overlap, not about how fast a busy machine closes.
         report = collect_parallel_episodes(factory, learner, replay, random.Random(8), max_workers=4,
-            episodes=4, warmup=4, batch_size=2, recorder=recorder)
+            episodes=4, warmup=4, batch_size=2, recorder=recorder, limits=WorkerLimits(shutdown_seconds=120.0))
         if recorded:
             assert store.call('read', 'run', recorder.run_id)['summary']['evaluations'] == 12
     assert report['passed'] and report['simulation_calls'] == 12 and len(replay) == 8

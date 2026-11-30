@@ -1,6 +1,7 @@
 // Synthetic run metadata only: no backend, saved task or simulator.
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { repeatRunSettings } from '../src/page/repeatRunSettings.ts';
 import { summarizeTaskRuns } from '../src/panels/taskRuns.ts';
 
 const original = (runs, key) => {
@@ -43,4 +44,30 @@ test('a new read updates counts and newest rows without changing an earlier summ
   assert.deepEqual(old.of(first.task_key), { count: 1, newest: first });
   assert.deepEqual(next.of(first.task_key), { count: 2, newest: later });
   assert.deepEqual(summarizeTaskRuns([]).of(first.task_key), { count: 0, newest: null });
+});
+
+const commonDesigns = { initial_designs: 'synthetic/designs.json', initial_designs_sha256: 'a'.repeat(64) };
+const turbo = { optimizer: 'turbo_archive', comparison: {
+  ...commonDesigns, archive: 'synthetic/archive.json', archive_sha256: 'b'.repeat(64),
+} };
+const mobo = { optimizer: 'mobo', comparison: { ...commonDesigns, objectives: [
+  { metric: 'gain', orientation: 'maximize', base_limit: 40 }, { metric: 'area', orientation: 'minimize', base_limit: 10 },
+], energy_rule: true, settings: { seed: 42 } } };
+
+test('repeating a comparison run restores its complete search settings from each kind of draft', () => {
+  for (const source of [turbo, mobo, { comparison: commonDesigns }]) {
+    for (const draft of [{}, turbo, mobo]) {
+      const next = repeatRunSettings({ ...draft, concurrency: 2 }, { ...source, seed: 11, concurrency: 8 }, 'scratch');
+      assert.deepEqual(next, { ...source, concurrency: 2, mode: 'scratch', seed: 11 });
+    }
+  }
+});
+
+test('repeating ordinary or older runs clears the open draft’s archive settings', () => {
+  for (const source of [{}, { optimizer: 'sac' }, { optimizer: 'bayes' }, { optimizer: 'sac', comparison: null }]) {
+    const next = repeatRunSettings(mobo, source, 'scratch');
+    assert.equal(next.optimizer, source.optimizer === 'bayes' ? 'bayes' : undefined);
+    assert.equal(Object.hasOwn(next, 'comparison'), Object.hasOwn(source, 'comparison'));
+    assert.equal(next.comparison, source.comparison);
+  }
 });

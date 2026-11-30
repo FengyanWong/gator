@@ -1162,11 +1162,14 @@ editors' tab line opens its deck again. Saving the
 same name again stores the next revision (the deck before is kept as `history/r<N>.cir`); runs made before keep
 their own copy of the deck in `input_snapshot/netlist.cir`, and a changed deck is a changed task. **Check** reads
 the deck on the backend without keeping it and says what it found: elements by kind, the values a run can vary,
-the results it measures (with a unit guessed from the result's name or its expression: `gain_db`, `ugf_hz`,
-`v(out)` -> V, `i(vdd)` -> A - edit the Probes row when the guess is wrong), the analyses, includes, diagnostics
+the results it measures (with a unit guessed from the result's name or measurement), the analyses, includes, diagnostics
 and, in plain words, what would stop a run. **Delete task** (in the Tasks window, beside the current task name,
 for the task the page follows) takes
 it out of the list; its folder is kept aside on the backend machine. Nothing in the window runs a simulation.
+
+A name ending in `_db` or `_hz`, for example, states its own unit. Otherwise `MAX v(out)` takes volts
+and `MIN i(vdd)` takes amperes. `MAX_AT` and `MIN_AT` locate the peak on the sweep axis, in seconds for
+transient analysis and hertz for AC. DC assumes a voltage sweep. For a different sweep, edit the unit in Probes.
 
 Candidate-deck identity checks use the shared SHA-256 reader in 1 MiB chunks (7.469), avoiding whole-file byte
 allocations when recording and checking the export. The written deck is still parsed again to verify its values,
@@ -1792,6 +1795,10 @@ Mapping to the recommended layout of the specification:
   cumulative cost streams keep SAC and Bayesian runs separate even when their research labels match. Paired
   rows name both optimizers; a mismatch is an uncontrolled difference. Historical manifests without
   `architecture.optimizer` mean SAC. Re-export an experiment to rebuild its derived CSVs.
+* In exporter v4, `paired_runs.csv` compares the two runs at the lower declared evaluation budget. If a run
+  ends before that budget without a passing design, its success field is empty and the pair is `inconclusive`.
+  The two observation-status columns show what is known at the comparison budget. The first-feasibility
+  counts still report when each run actually passed.
 * When `run_summary.json` is missing, research exports reconstruct its available statistics from one published
   evaluation snapshot. They read only the 13 summary columns in batches of at most 1,024 rows (record 7.367),
   retaining totals and selected designs instead of loading and sorting the full table. Earliest commit order
@@ -1892,6 +1899,8 @@ lists every run under the output folder, newest first, one row per run:
     stays. The optimizer is the run's own as well (record 7.322): a run searched by Bayesian optimization repeats as
     one and the message says so, a SAC run as a SAC run - whatever the draft was. The page has no control for the
     optimizer: a Bayesian draft stays one until Undo or until a SAC run is repeated.
+    If the run used common initial designs, an archive or MOBO objectives, their settings and file hashes come from its
+    saved configuration. Repeating a run without those settings clears them from the next run.
   - Load run and New run like this need the run's task registered now: for a run of a deleted task, or one that names
     none, they are off and the reason stands beside them. Show results still works, and its model can still be used
     from the RL model window.

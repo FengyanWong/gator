@@ -142,6 +142,44 @@ def test_uncontrolled_pairs_are_not_presented_as_controlled():
     assert row['step_ratio'] is None                      # zero denominator => null, never a division error or inf
 
 
+@pytest.mark.parametrize('base_budget,other_budget,other_limit,other_first,budget,success,status,category', [
+    (100, 100, 20, None, 100, '', 'censored', 'inconclusive'),
+    (100, 100, 100, None, 100, 'false', 'observed', 'treatment_failed'),
+    (50, 100, 80, 65, 50, 'false', 'observed', 'treatment_failed'),
+    (100, 50, 12, 12, 50, 'true', 'observed', 'both_succeeded'),
+    (100, None, 20, None, 100, '', 'unknown', 'inconclusive'),
+    (100, None, 100, None, 100, 'false', 'observed', 'treatment_failed'),
+    (100, 100, None, None, 100, '', 'unknown', 'inconclusive'),
+    (None, None, 20, None, None, '', 'unknown', 'inconclusive'),
+])
+def test_paired_csv_uses_observed_outcomes_at_one_budget(tmp_path, base_budget, other_budget, other_limit,
+                                                         other_first, budget, success, status, category):
+    experiment = tmp_path / 'mock' / 'experiment'
+    for mode, cap, limit, first in [('scratch', base_budget, 7, 7),
+                                    ('fine_tune', other_budget, other_limit, other_first)]:
+        run = experiment / 'runs' / 'task' / mode
+        run.mkdir(parents=True)
+        manifest = dict(run_id=mode, mode=mode, provenance='mock', mock=True, comparison_pair_id='pair',
+                        seeds=dict(target_seed=1), budgets={} if cap is None else dict(max_evaluations=cap))
+        report = dict(first_feasible=None if first is None else dict(first_feasible_eval_count=first),
+                      censoring=dict(status='right_censored' if first is None else 'observed', observation_limit=limit))
+        (run / 'run_manifest.json').write_text(json.dumps(manifest))
+        (run / 'run_summary.json').write_text(json.dumps(report))
+
+    aggregates.export_aggregates(experiment, include_mock=True)
+    pair, = table(experiment, 'paired_runs')
+    assert pair['comparison_budget'] == ('' if budget is None else str(budget))
+    assert pair['baseline_success'] == ('' if budget is None else 'true')
+    assert pair['treatment_success'] == success and pair['treatment_observation_status'] == status
+    assert pair['treatment_first_feasible_eval_count'] == ('' if other_first is None else str(other_first))
+    assert pair['outcome_category'] == category
+    assert pair['controlled'] == ('true' if base_budget == other_budget and budget is not None else 'false')
+    if category == 'both_succeeded':
+        assert float(pair['step_ratio']) == pytest.approx(other_first / 7)
+    else:
+        assert pair['step_ratio'] == pair['reduction_fraction'] == ''
+
+
 def test_exports_separate_optimizers_even_when_every_research_label_matches(tmp_path):
     sac, _ = execute(make_config(tmp_path, threshold=1.5, run=dict(max_evaluations=6),
                                 research=dict(task_order=1, budget_checkpoints=[6])), tmp_path)
@@ -155,7 +193,7 @@ def test_exports_separate_optimizers_even_when_every_research_label_matches(tmp_
         result = table(sac.experiment_dir, name)
         assert len(result) == 2 and {r['optimizer'] for r in result} == {'sac', 'bayes'}
         assert {r.get('method_label', 'unspecified') for r in result} == {'unspecified'}
-        assert meta(sac.experiment_dir, name)['exporter_version'] == 'gator-workbench-aggregates-v3'
+        assert meta(sac.experiment_dir, name)['exporter_version'] == 'gator-workbench-aggregates-v4'
     for name in ('budget_success_grouped', 'transfer_summary'):
         assert [r['runs'] for r in table(sac.experiment_dir, name)] == ['1', '1']
     costs = table(sac.experiment_dir, 'cumulative_cost')

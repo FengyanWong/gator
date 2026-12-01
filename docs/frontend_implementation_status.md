@@ -566,3 +566,4 @@ Newest last. Each entry's heading in the log also gives its date, its session an
 | 7.486 | Three cross-site gaps closed: the local Agent's first status request, framing, the documentation pages; the record log rolled over; the push to `main` refused |
 | 7.487 | The pause timing test made deterministic: one lane for one cancelled candidate, both lanes held for two; the engine was right |
 | 7.488 | The four other timing tests: fixed deadlines made bounds for a hang, the four-simulator overlap made certain; a sixth timing test fixed |
+| 7.489 | Main's 7.484 and this branch's records merged: the branch's 7.484-7.487 renumbered 7.485-7.488 |

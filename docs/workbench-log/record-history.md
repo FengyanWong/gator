@@ -770,3 +770,6 @@ One row per commit, newest last.
 | `be9806f` | 11-25 00:44 | 7.487 | Record 7.486: the pause timing test made deterministic; the engine was right |
 | `98e0b17` | 11-29 19:38 | 7.488 | Tests: the four other timing tests given bounds for a hang, the four-simulator overlap made certain, a sixth timing test fixed (record 7.487) |
 | `216ba44` | 11-30 16:26 | 7.484 | Fix paired-run outcomes, ngspice peak units, and repeated optimizer settings |
+| `f9b0582` | 11-30 16:26 | 7.484 | Record workbench fixes and regression results (7.484) |
+| `9d45004` | 11-29 19:38 | 7.488 | Record 7.487: the four other timing tests given bounds for a hang, the four-simulator overlap made certain, a sixth timing test fixed |
+| `221bb86` | 12-01 18:03 | 7.489 | Merge main (record 7.484) into the branch; this branch's records 7.484-7.487 renumbered 7.485-7.488 |

@@ -762,10 +762,11 @@ One row per commit, newest last.
 | `c85862a` | 11-12 14:32 | 7.482 | Record 7.482: the README tried on a fresh clone and made a front page; records 7.480 and 7.481 pushed |
 | `77d98ad` | 11-12 14:32 | 7.483 | A test run on GitHub at every push, a citation file, current package metadata; test.txt removed, the specification moved to docs/ (record 7.483) |
 | `3ba6232` | 11-12 14:32 | 7.483 | Record 7.483: a test run on GitHub, a citation file, current package metadata, the root folder tidied; record 7.482 committed |
-| `72c35f5` | 11-24 19:09 | 7.484 | A write from another site's page is refused; eight tests freed of the machine; the page's unit tests and a weekly run on GitHub (record 7.484) |
-| `f5336a1` | 11-24 19:09 | 7.484 | Record 7.484: a write from another site's page refused, eight tests freed of the machine, the page's unit tests and a weekly run on GitHub; records 7.482 and 7.483 seen on GitHub |
-| `5b7b063` | 11-24 22:30 | 7.485 | Server: the local Agent's first status request, framing and the documentation pages closed to other sites (record 7.485) |
-| `1321609` | 11-24 22:31 | 7.485 | Record 7.485: three cross-site gaps closed (the local Agent's first status request, framing, the documentation pages); the record log rolled over; the push to main refused |
-| `94a09ae` | 11-25 00:44 | 7.486 | Tests: the pause timing test made deterministic, one lane for one cancelled candidate and both lanes held for two (record 7.486) |
-| `be9806f` | 11-25 00:44 | 7.486 | Record 7.486: the pause timing test made deterministic; the engine was right |
-| `98e0b17` | 11-29 19:38 | 7.487 | Tests: the four other timing tests given bounds for a hang, the four-simulator overlap made certain, a sixth timing test fixed (record 7.487) |
+| `72c35f5` | 11-24 19:09 | 7.485 | A write from another site's page is refused; eight tests freed of the machine; the page's unit tests and a weekly run on GitHub (record 7.484) |
+| `f5336a1` | 11-24 19:09 | 7.485 | Record 7.484: a write from another site's page refused, eight tests freed of the machine, the page's unit tests and a weekly run on GitHub; records 7.482 and 7.483 seen on GitHub |
+| `5b7b063` | 11-24 22:30 | 7.486 | Server: the local Agent's first status request, framing and the documentation pages closed to other sites (record 7.485) |
+| `1321609` | 11-24 22:31 | 7.486 | Record 7.485: three cross-site gaps closed (the local Agent's first status request, framing, the documentation pages); the record log rolled over; the push to main refused |
+| `94a09ae` | 11-25 00:44 | 7.487 | Tests: the pause timing test made deterministic, one lane for one cancelled candidate and both lanes held for two (record 7.486) |
+| `be9806f` | 11-25 00:44 | 7.487 | Record 7.486: the pause timing test made deterministic; the engine was right |
+| `98e0b17` | 11-29 19:38 | 7.488 | Tests: the four other timing tests given bounds for a hang, the four-simulator overlap made certain, a sixth timing test fixed (record 7.487) |
+| `216ba44` | 11-30 16:26 | 7.484 | Fix paired-run outcomes, ngspice peak units, and repeated optimizer settings |

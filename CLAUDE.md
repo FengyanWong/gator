@@ -16,7 +16,7 @@ its top). There is no `AGENTS.md`.
    lives (button, code, route, entries, tests, checks): `docs/functionality-reference.md`; when you add, change or
    remove a function, change its row there as well. The page, code and records use the words defined in
    `docs/glossary.md`. A new entry
-   goes at the end of the open log file `docs/workbench-log/7.485-and-later.md`, plus its one-line row in the index;
+   goes at the end of the open log file `docs/workbench-log/7.486-and-later.md`, plus its one-line row in the index;
    a new commit row goes at the end of the commit table in `docs/workbench-log/record-history.md`.
 2. Preserve uncommitted user work. Never commit, push or reset without being asked. Several sessions
    share this working tree and its git index: stage explicit paths only, never `git add -A`. A bare `git commit`
@@ -92,13 +92,13 @@ imported, but a script using `gator_workbench` directly writes the user's live s
 
 GitHub runs the README's steps 2 to 4 (install, page build, the full regression with `-n 4`) and the page's unit tests
 (`npm run test:unit`) at every push and pull request: `.github/workflows/tests.yml`, on Ubuntu 24.04 with Python 3.10,
-Node.js 24 and ngspice from apt (records 7.483 and 7.484). `.github/workflows/tests-weekly.yml` runs the same steps
+Node.js 24 and ngspice from apt (records 7.483 and 7.485). `.github/workflows/tests-weekly.yml` runs the same steps
 every Monday on the newest commit of `main`, to catch a new release of a library that `constraints.txt` does not pin;
 a schedule works only from the file on `main`, and GitHub switches it off after 60 days without activity in the
 repository ("Enable workflow" on the Actions tab). When the README's install or test commands, the `test:unit` script
 in `frontend/package.json`, the extras in `pyproject.toml` or `constraints.txt` change, change `tests.yml` in the same
 commit. Its second test step runs the tests that failed once more, one at a time, because a few tests failed by timing
-on a busy machine (records 7.196 and 7.437; records 7.486 and 7.487 removed the five known causes, and the step stays
+on a busy machine (records 7.196 and 7.437; records 7.487 and 7.488 removed the five known causes, and the step stays
 for the next one); it keeps `--dist loadgroup`, without which `--last-failed` does not find a grouped test again and
 passes without running it. Pushing a changed workflow file needs a token with the `workflow` scope (`gh auth status`).
 `CITATION.cff` says how to cite GATOR: keep it and the README's "Citing and licence" saying the same. The version in

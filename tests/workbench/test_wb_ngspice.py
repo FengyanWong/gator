@@ -166,6 +166,33 @@ def test_results_are_read_from_the_batch_output_and_failures_are_classified():
     assert ng.classify_failure('', 'boom', 3) == ('deck_error', 'boom')
 
 
+def test_peak_values_and_positions_use_the_signal_and_sweep_units():
+    deck = '''Peak measurements
+vdrive out 0 dc 1 ac 1
+rload out 0 1k
+.tran 1n 10n
+.meas tran highest MAX v(out)
+.meas tran high_time MAX_AT v(out)
+.meas tran lowest MIN i(vdrive)
+.meas tran low_time MIN_AT i(vdrive)
+.control
+ac dec 10 1 1k
+meas ac high_frequency MAX_AT vdb(out)
+meas ac low_frequency MIN_AT vdb(out)
+meas ac peak_db MAX vdb(out)
+.endc
+.dc vdrive 0 1 .1
+.meas dc peak_bias MAX_AT i(vdrive)
+.meas dc named_peak_a MAX_AT i(vdrive)
+.end
+'''
+    assert ng.parse_text(deck).units == {
+        'highest': 'V', 'high_time': 's', 'lowest': 'A', 'low_time': 's',
+        'high_frequency': 'Hz', 'low_frequency': 'Hz', 'peak_db': 'dB',
+        'peak_bias': 'V', 'named_peak_a': 'A',
+    }
+
+
 def test_the_example_deck_reads_as_documented():
     parsed = ng.parse_file(EXAMPLE)
     assert [(m.name, m.unit) for m in parsed.measurements] == [('vout_v', 'V'), ('supply_power_w', 'W'), ('gain_db', 'dB'), ('ugf_hz', 'Hz'),

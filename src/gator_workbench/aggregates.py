@@ -98,12 +98,18 @@ COLUMNS = {
         ('baseline_optimizer', 'Baseline optimizer'), ('treatment_optimizer', 'Treatment optimizer'),
         ('treatment_pretrain_seed', 'Source pretraining seed of the treatment'),
         ('pairing_criteria', 'Criteria checked'), ('controlled', 'All pairing criteria equal'),
-        ('uncontrolled_differences', 'What differs, ;-separated'), ('baseline_success', 'Baseline success'),
-        ('treatment_success', 'Treatment success'), ('baseline_first_feasible_eval_count', 'Baseline cost'),
-        ('treatment_first_feasible_eval_count', 'Treatment cost'),
+        ('uncontrolled_differences', 'What differs, ;-separated'),
+        ('baseline_success', 'Pass by comparison budget (empty if unknown)'),
+        ('treatment_success', 'Pass by comparison budget (empty if unknown)'),
+        ('baseline_first_feasible_eval_count', 'Actual baseline cost to first feasibility'),
+        ('treatment_first_feasible_eval_count', 'Actual treatment cost to first feasibility'),
         ('step_ratio', 'treatment/baseline; empty unless both succeeded and baseline > 0'),
-        ('reduction_fraction', '1 - step_ratio; empty unless computable'), ('outcome_category', 'Failure category'),
-        ('baseline_censoring', 'Baseline censoring'), ('treatment_censoring', 'Treatment censoring')],
+        ('reduction_fraction', '1 - step_ratio; empty unless computable'),
+        ('outcome_category', 'Inconclusive if either result is unknown'),
+        ('baseline_censoring', 'Baseline censoring'), ('treatment_censoring', 'Treatment censoring'),
+        ('comparison_budget', 'Lower declared evaluation budget (empty if neither run recorded a budget)'),
+        ('baseline_observation_status', 'observed | unknown | censored at the comparison budget'),
+        ('treatment_observation_status', 'observed | unknown | censored at the comparison budget')],
     'transfer_summary': [
         ('training_sources', 'Source training set'), ('target_circuit_class', 'Target class'),
         ('target_topology_id', 'Target topology'), ('generalization_level', 'Level'), ('mode', 'Mode'),
@@ -325,12 +331,14 @@ def _flat(run):
 def budget_outcome(row, budget):
     """(success_within_budget, observation_status, cost). Early-stopped or under-budgeted runs are
     never turned into failures."""
-    first, limit = row['first_feasible_eval_count'], row['observation_limit'] or 0
+    if budget is None:
+        return None, 'unknown', None
+    first, limit = row['first_feasible_eval_count'], row.get('observation_limit')
     if first is not None and first <= budget:
         return True, 'observed', first
-    if first is not None or limit >= budget:
+    if first is not None or (limit is not None and limit >= budget):
         return False, 'observed', None
-    if (row['max_evaluations'] or 0) < budget:
+    if limit is None or (row['max_evaluations'] or 0) < budget:
         return None, 'unknown', None
     return None, 'censored', None
 
@@ -416,15 +424,25 @@ def _paired(rows):
         for base in [m for m in members if m['mode'] == 'scratch']:
             for other in [m for m in members if m['mode'] != 'scratch']:
                 differences = [c for c in criteria + soft if base[c] != other[c]]
+                budgets = [r['max_evaluations'] for r in (base, other) if r['max_evaluations'] is not None]
+                budget = min(budgets, default=None)
+                if budget is None:
+                    differences.append('max_evaluations')
                 baseline_optimizer, treatment_optimizer = base.get('optimizer', 'sac'), other.get('optimizer', 'sac')
                 if baseline_optimizer != treatment_optimizer:
                     differences.append('optimizer')
-                both = base['success'] and other['success']
+                baseline_success, baseline_status, base_cost = budget_outcome(base, budget)
+                treatment_success, treatment_status, treatment_cost = budget_outcome(other, budget)
                 ratio = None
-                if both and base['first_feasible_eval_count']:
-                    ratio = other['first_feasible_eval_count'] / base['first_feasible_eval_count']
-                category = ('both_succeeded' if both else 'treatment_failed' if base['success'] else
-                            'baseline_failed' if other['success'] else 'both_failed')
+                if baseline_success is None or treatment_success is None:
+                    category = 'inconclusive'
+                elif baseline_success and treatment_success:
+                    category = 'both_succeeded'
+                    if base_cost:
+                        ratio = treatment_cost / base_cost
+                else:
+                    category = ('treatment_failed' if baseline_success else
+                                'baseline_failed' if treatment_success else 'both_failed')
                 result.append(dict(
                     comparison_pair_id=pair_id, target_seed=seed, baseline_run_id=base['run_id'],
                     treatment_run_id=other['run_id'], treatment_mode=other['mode'],
@@ -432,7 +450,8 @@ def _paired(rows):
                     treatment_method_label=other['method_label'], treatment_pretrain_seed=other['pretrain_seed'],
                     pairing_criteria=criteria + soft + ['optimizer'], controlled=not differences,
                     uncontrolled_differences=differences,
-                    baseline_success=base['success'], treatment_success=other['success'],
+                    comparison_budget=budget, baseline_success=baseline_success, treatment_success=treatment_success,
+                    baseline_observation_status=baseline_status, treatment_observation_status=treatment_status,
                     baseline_first_feasible_eval_count=base['first_feasible_eval_count'],
                     treatment_first_feasible_eval_count=other['first_feasible_eval_count'], step_ratio=ratio,
                     reduction_fraction=None if ratio is None else 1 - ratio, outcome_category=category,

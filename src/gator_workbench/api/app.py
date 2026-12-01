@@ -20,12 +20,12 @@ from .support import attachment, file_snapshot  # compatibility exports
 
 WILDCARD_HOSTS = ('0.0.0.0', '::', '')
 ACTIVE_RUN_REUSE_SECONDS = 3.0                   # how long one look for a run that works on a connection serves (7.279)
-READ_METHODS = ('GET', 'HEAD', 'OPTIONS')        # every other method may change something (cross_site_write, 7.484)
-# The reads that change something, decided like a write (7.485): the first GET /api/local-agent starts the local Agent's
+READ_METHODS = ('GET', 'HEAD', 'OPTIONS')        # every other method may change something (cross_site_write, 7.485)
+# The reads that change something, decided like a write (7.486): the first GET /api/local-agent starts the local Agent's
 # one-time install (local_agent_routes.status -> Manager.bootstrap).
 READS_THAT_CHANGE = ('/api/local-agent',)
 OWN_PAGE = ('same-origin', 'none')               # Sec-Fetch-Site: the page this backend served; the user's own typing
-# On every answer (NoFramingMiddleware, and the 500 of an unexpected error, which passes outside it; 7.485): no page of
+# On every answer (NoFramingMiddleware, and the 500 of an unexpected error, which passes outside it; 7.486): no page of
 # another site may show this one inside its own.
 NO_FRAMING = (('X-Frame-Options', 'DENY'), ('Content-Security-Policy', "frame-ancestors 'none'"))
 CROSS_SITE_REFUSAL = (
@@ -51,13 +51,13 @@ def trusted_hosts(host=None) -> list[str]:
 
 def cross_site_write(method, fetch_site, origin, host, path='') -> bool:
     """Whether a request may change something AND was sent by a web page other than this backend's own: it is refused
-    (record 7.484). The API has no login and obeys whoever reaches its port, and a page of any site the user has open
+    (record 7.485). The API has no login and obeys whoever reaches its port, and a page of any site the user has open
     can make the user's browser send a POST to 127.0.0.1 (cross-site request forgery). The browser keeps only the ANSWER
     from that page; a run is started by then. The rule is that of Go 1.25's http.CrossOriginProtection. It decides from
     the method and from three headers that the browser writes itself and no page can set, change or remove:
     - GET, HEAD and OPTIONS pass. (The OPTIONS with which a browser asks leave for a foreign page's PUT, PATCH, DELETE
       or JSON POST is answered 405 by the routes, which is a no.) Not so a GET or HEAD of a `path` in
-      READS_THAT_CHANGE: the first GET /api/local-agent starts the local Agent's one-time install (record 7.485). Where
+      READS_THAT_CHANGE: the first GET /api/local-agent starts the local Agent's one-time install (record 7.486). Where
       the browser sends Sec-Fetch-Site, such a read passes only as 'same-origin', the page itself: 'none' marks any
       navigation the browser starts by itself, a link opened from mail or chat too, and it stays 'none' when a foreign
       site redirects that navigation here. An image's GET sends no Origin, so where the browser sends no Sec-Fetch-Site
@@ -110,7 +110,7 @@ class CrossSiteWriteMiddleware:
 
 
 class NoFramingMiddleware:
-    """Puts NO_FRAMING on the answers (record 7.485): `X-Frame-Options: DENY` for older browsers, `frame-ancestors
+    """Puts NO_FRAMING on the answers (record 7.486): `X-Frame-Options: DENY` for older browsers, `frame-ancestors
     'none'` for the others. A page of another site could otherwise show this page inside its own, hidden or disguised,
     and lure the user's clicks into it; those clicks are the page's own requests, which cross_site_write() lets through.
     Nothing in the workbench frames itself: its windows are pop-ups. Added last, so it wraps the other checks and their
@@ -162,7 +162,7 @@ def create_app(*, extra_output_roots=(), extra_input_roots=(), serve_frontend=Tr
         finally:
             if service := getattr(app.state, 'local_agent', None):
                 service.close()
-    # No documentation pages (record 7.485): FastAPI's /api/docs and /redoc load their scripts from a CDN into this
+    # No documentation pages (record 7.486): FastAPI's /api/docs and /redoc load their scripts from a CDN into this
     # backend's address, where cross_site_write() trusts every script as the page's own. The schema stays.
     app = FastAPI(title='GATOR workbench', version=__version__, docs_url=None, redoc_url=None,
                   openapi_url='/api/openapi.json', lifespan=lifespan)

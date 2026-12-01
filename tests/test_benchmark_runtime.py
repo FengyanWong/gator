@@ -105,13 +105,13 @@ def test_benchmark_cli_recording_and_parallel_budget(tmp_path):
         '--recording-root', str(tmp_path/'records'), '--recording-config', str(config),
         '--history-limit', '1', '--output', str(tmp_path/'output'),
         # The records' clean-up passed its default 10 s on a loaded machine (records 7.437, 7.483); the same option also
-        # bounds the workers' shutdown. The test is about the recording and the budget, not about speed (record 7.487).
+        # bounds the workers' shutdown. The test is about the recording and the budget, not about speed (record 7.488).
         '--shutdown-timeout-seconds', '120']
     result = subprocess.run(command, capture_output=True, text=True, timeout=600)
     assert result.returncode == 0, result.stdout + result.stderr
     report = json.loads(next((tmp_path/'output').glob('*/report.json')).read_text())
     assert report['completed'] and report['calls'] == report['planned_calls'] == 76
     assert report['worker_count'] == 2 and Path(report['summary_path']).exists()
-    # each seed worker stopped by itself: one terminated at the deadline would otherwise pass unseen (record 7.487)
+    # each seed worker stopped by itself: one terminated at the deadline would otherwise pass unseen (record 7.488)
     assert len(report['worker_shutdown']) == 2 and all(
         r['state'] == 'closed' and not r['forced'] for r in report['worker_shutdown'])

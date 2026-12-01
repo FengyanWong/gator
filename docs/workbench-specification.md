@@ -389,7 +389,9 @@ One row per run per evaluation-budget checkpoint. Record whether success within 
 
 ### `paired_runs.csv`
 
-Comparison run IDs, pairing criteria, success status on both sides, and first-feasibility costs. Compute step-count ratios/reduction fractions only when both sides have valid successes and the denominator is nonzero. Otherwise use `null` and preserve the failure category.
+Compare both runs at the lower of their declared evaluation budgets. If just one run records a budget, use it and mark the pair uncontrolled. If neither records a budget, leave the comparison budget and both success values empty. Keep the actual first-feasibility counts and the original censoring status of each run.
+
+Each side records whether it passed by the comparison budget. A run observed through that budget without a pass is a failure at that budget. A run stopped earlier has an empty success value and an observation status of `censored`. Missing information is `unknown`. If either success value is empty, the paired outcome is `inconclusive`. Compute the step-count ratio and reduction fraction only when both runs passed by the comparison budget and the baseline cost is positive.
 
 ### `transfer_summary.csv`
 

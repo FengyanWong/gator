@@ -363,7 +363,7 @@ def test_the_source_digest_is_hashed_again_in_a_thread_once_known(monkeypatch):
     # A refresh that the test before started - its last run list, when this process's digest was over 30 s old - hashes
     # the real sources in a thread. It has to end before this test puts its own state in place, or its answer lands there
     # (record 7.478: one failure in a full run on a busy machine; the code from before that record does the same). The
-    # thread is waited for itself, not for a flag within 10 s (record 7.487).
+    # thread is waited for itself, not for a flag within 10 s (record 7.488).
     _join_digest_refreshes()
     monkeypatch.setattr(sac, 'source_digest', digest)
     monkeypatch.setattr(run_index, '_SOURCE_DIGEST', dict(value=None, at=0.0, refreshing=False))

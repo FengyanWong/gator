@@ -164,7 +164,7 @@ _FIRST_WAVE_MET = False         # per lane process (each lane is a process of it
 
 def meet_the_first_wave(state_root, timeout=120.0):
     """A lane's first simulation waits until the first simulation of every lane has started: the four overlap by
-    construction, not because the serial preparation of the other three fitted into one 0.6 s hold (record 7.487). A
+    construction, not because the serial preparation of the other three fitted into one 0.6 s hold (record 7.488). A
     scheduler that ran fewer than four simulators at once would never let the last one start: the wait would end at
     the timeout, and the test's peak check would fail."""
     global _FIRST_WAVE_MET

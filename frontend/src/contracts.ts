@@ -154,6 +154,7 @@ export interface NetworkConfig {
 export interface RunSettings {
   mode: string;
   optimizer?: string;
+  comparison?: Record<string, unknown> | null;
   model_label?: string | null;
   max_evaluations: number;
   max_spectre_launches?: number | null;

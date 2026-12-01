@@ -382,7 +382,7 @@ def _process_record(store, context, worker):
 
 # How long a spawned child may take. It is a fresh interpreter with the real os.fsync (conftest's cheap one reaches only
 # the test process), and on a loaded machine one outlasted the 30 s it was given where it takes 0.35 s alone (record
-# 7.437): the bound is for a hang, not for speed (record 7.487).
+# 7.437): the bound is for a hang, not for speed (record 7.488).
 CHILD_SECONDS = 300
 
 

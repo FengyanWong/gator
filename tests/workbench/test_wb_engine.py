@@ -413,7 +413,7 @@ def test_forced_cancel_records_unfinished_evaluations_as_charged(tmp_path):
     cancelled = [e for e in evaluations if e['status'] == 'cancelled']
     # Lane 1's held step is cancelled while it runs: its remote state is unknown. Lane 0's candidate, when it saw the stop
     # file between its dispatch and its launch before the engine looked at that lane, was stopped before its launch
-    # (record 7.135): cancelled too, in its own words. Seen once under a full regression's load (record 7.487).
+    # (record 7.135): cancelled too, in its own words. Seen once under a full regression's load (record 7.488).
     assert '1' in {e['worker_id'] for e in cancelled if 'unknown' in e['diagnostics']}
     assert all(not e['valid'] and ('unknown' in e['diagnostics'] or 'stopped before nominal evaluation' in e['diagnostics'])
                for e in cancelled)
@@ -580,7 +580,7 @@ def test_a_run_paused_for_infrastructure_failures_continues_when_resumed(tmp_pat
 
 def test_a_candidate_a_pause_stops_before_its_launch_is_cancelled_not_a_failure_of_the_link(tmp_path, monkeypatch):
     """One lane, so exactly one candidate is on its way when Pause is pressed (record 7.135's fix). With two lanes the
-    other lane's candidate can be on its way too, and is stopped as well: the next test holds both (record 7.486)."""
+    other lane's candidate can be on its way too, and is stopped as well: the next test holds both (record 7.487)."""
     from analog_optimizer.envs.sizing import CircuitSizingEnv
     layout, _ = runs.prepare_run(make_config(tmp_path, threshold=1.5, run=dict(max_evaluations=40, concurrency=1)),
                                  roots_for(tmp_path))
@@ -611,7 +611,7 @@ def test_a_pause_stops_the_candidate_on_its_way_in_every_lane(tmp_path, monkeypa
     stopped before their launch, each recorded as cancelled, and neither lane gets another candidate. The scheduler
     hands both lanes their next candidates together when both finish together; the one test with two lanes that stood
     here expected one cancellation and failed by timing when the other lane's candidate had not reached its launch yet
-    as Pause was pressed (records 7.196, 7.483, 7.486)."""
+    as Pause was pressed (records 7.196, 7.483, 7.487)."""
     from analog_optimizer.envs.sizing import CircuitSizingEnv
     layout, _ = runs.prepare_run(make_config(tmp_path, threshold=1.5, run=dict(max_evaluations=40, concurrency=2)),
                                  roots_for(tmp_path))

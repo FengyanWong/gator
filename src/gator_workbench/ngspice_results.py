@@ -14,17 +14,17 @@ MEASURE_ANALYSES = {'ac': 'ac', 'dc': 'dc', 'tran': 'tran', 'sp': 'other', 'nois
 
 def _guess_unit(analysis, words):
     """The unit a .meas result most likely has, from its own words: the measure type decides. FIND / MAX / MIN / AVG /
-    RMS / PP / INTEG / DERIV of v(...) -> V, i(...) -> A, vdb -> dB, vp / ph -> rad (ngspice's default); WHEN, TRIG /
-    TARG (a point on the x axis) -> s in tran, Hz in ac, V in dc; PARAM -> 1. The Probes row stays editable."""
+    RMS / PP / INTEG / DERIV of v(...) -> V, i(...) -> A, vdb -> dB, vp / ph -> rad (ngspice's default). WHEN, TRIG,
+    TARG, MAX_AT and MIN_AT use the sweep unit. DC defaults to a voltage sweep. The Probes row stays editable."""
     words = [w.lower() for w in words]
     kind = words[0] if words else ''
     expression = ' '.join(words[1:2])
     if kind == 'param':
         return '1'
-    if kind in ('when', 'trig', 'targ'):
-        return {'tran': 's', 'ac': 'Hz', 'dc': 'V'}.get(analysis, '1')
-    if kind in ('find', 'max', 'min', 'avg', 'rms', 'pp', 'integ', 'deriv', 'max_at', 'min_at'):
-        return expression_unit(expression, {'tran': 's', 'ac': 'Hz', 'dc': 'V'}.get(analysis, '1') if kind in ('max_at', 'min_at') else None)
+    if kind in ('when', 'trig', 'targ', 'max_at', 'min_at'):
+        return {'tran': 's', 'ac': 'Hz', 'sp': 'Hz', 'noise': 'Hz', 'dc': 'V'}.get(analysis, '1')
+    if kind in ('find', 'max', 'min', 'avg', 'rms', 'pp', 'integ', 'deriv'):
+        return expression_unit(expression)
     return '1'
 
 

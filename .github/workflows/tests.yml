@@ -16,7 +16,7 @@
 # - The second test step: a few tests failed by timing when the machine was busy (records 7.196 and 7.437 name
 #   five; record 7.483 saw two of them fail), and this machine has four processors for four test processes. So the
 #   tests that failed are run once more, one at a time. A test that really fails, fails there too, and the run is
-#   red. A run that needed the second step shows a warning. Records 7.486 and 7.487 removed the five known causes;
+#   red. A run that needed the second step shows a warning. Records 7.487 and 7.488 removed the five known causes;
 #   the step stays for the next one.
 name: Tests
 

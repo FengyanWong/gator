@@ -37,7 +37,7 @@ def home(tmp_path, monkeypatch):
 def env(tmp_path, **extra):
     """An environment as the backend may have it: WSL, Claude Code session markers inherited. Its PATH holds the fakes
     and nothing else: with /usr/bin on it, a claude, a codex or a terminal program installed there was found in place
-    of the fake, or where the test expects none (record 7.484). Nothing looked for here is run: no system tool is
+    of the fake, or where the test expects none (record 7.485). Nothing looked for here is run: no system tool is
     needed."""
     return dict(PATH=str(tmp_path / 'bin'), WSL_DISTRO_NAME='Ubuntu', HOME=os.environ['HOME'], CLAUDECODE='1',
                 CLAUDE_CODE_ENTRYPOINT='claude-desktop', WSLENV='GATOR_WORKBENCH_URL', **extra)

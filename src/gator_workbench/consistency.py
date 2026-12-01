@@ -96,12 +96,72 @@ def _gate_step(exc) -> dict:
         fix='Bring the link up in the Connection window, then check again.')
 
 
+def _lock_device(path) -> str | None:
+    """The device /proc/locks names the file at `path` by ("00:2a"): that of its mount in /proc/self/mountinfo, the file
+    system's own. stat() gives another one on an overlay whose layers are on two file systems (the layer's: stat
+    00:2b:9, /proc/locks 00:2a:9, tried 2026-12-01) and on btrfs (the subvolume's). The mount is the one of a descriptor
+    opened with O_PATH: opened for nothing - no read, no lock, no copy-up on an overlay, and closing it lets go of no
+    lock of this process. None when no mount has that id."""
+    import os
+    from pathlib import Path
+    descriptor = os.open(path, os.O_PATH | os.O_CLOEXEC)
+    try:
+        info = Path(f'/proc/self/fdinfo/{descriptor}').read_text()
+    finally:
+        os.close(descriptor)
+    mount = next(line.split()[1] for line in info.splitlines() if line.startswith('mnt_id:'))
+    for line in Path('/proc/self/mountinfo').read_text(errors='replace').splitlines():
+        fields = line.split(' ', 3)
+        if fields[0] == mount:
+            major, minor = (int(number) for number in fields[2].split(':'))
+            return f'{major:02x}:{minor:02x}'
+    return None
+
+
+def _has_open(pid, stat, real) -> bool | None:
+    """Whether process `pid` has the file of `stat` (at the resolved path `real`) open: True; False when it has only
+    another file of that inode number open (one of another overlay layer or btrfs subvolume, which /proc/locks names
+    alike); None when that cannot be said - another user's process, one that has ended, -1 (a lock of an open file
+    description) or 0 (outside this pid namespace), or one with no file of that inode number open: it passed its
+    descriptor on. The names of its descriptors are read first (no call into their file systems); its files are looked
+    at only when none is `real`."""
+    import os
+    try:
+        names = os.listdir(f'/proc/{pid}/fd')
+    except OSError:
+        return None
+    files = []
+    for name in names:
+        try:
+            target = os.readlink(f'/proc/{pid}/fd/{name}')
+        except OSError:
+            continue
+        if target == real:
+            return True
+        if target.startswith('/'):                             # not a socket, pipe or anonymous inode
+            files.append(name)
+    other = False
+    for name in files:                       # it by another path (bind mount, mount namespace), or a namesake
+        try:
+            seen = os.stat(f'/proc/{pid}/fd/{name}')
+        except OSError:
+            continue
+        if seen.st_ino == stat.st_ino:
+            if seen.st_dev == stat.st_dev:
+                return True
+            other = True
+    return False if other else None
+
+
 def lock_pids(path) -> list | None:
     """The processes that hold the flock on `path`, read from /proc/locks WITHOUT taking the lock (see `lock_holder`,
     which names the first of them): [] when nobody holds it or the file was never made; None when that cannot be said
     here - the file cannot be looked at, or there is no /proc/locks (not Linux). A holder is listed with the file's
     device and inode on the WSL disk ("FLOCK") and on a Windows drive ("POSIX") alike (tried 2026-11-06, record
-    7.478)."""
+    7.478). On btrfs and on an overlay whose layers are on two file systems, /proc/locks names the file by its file
+    system's device (`_lock_device`), not by the one stat() gives: such a line is a holder unless its process is seen
+    to have only another file of that inode number open (`_has_open`). What cannot be told apart is counted as a
+    holder: a held lock is never taken for a free one."""
     import os
     from pathlib import Path
     try:
@@ -111,28 +171,44 @@ def lock_pids(path) -> list | None:
     except OSError:
         return None
     key = f'{os.major(stat.st_dev):02x}:{os.minor(stat.st_dev):02x}:{stat.st_ino}'
+    inode = f':{stat.st_ino}'
     try:
         # "19: FLOCK  ADVISORY  WRITE 3034112 08:30:143825 0 EOF"; a process waiting for the lock has "->" before its
-        # type
-        return [int(f[f.index(key) - 1]) for f in map(str.split,
-            Path('/proc/locks').read_text().splitlines()) if key in f and '->' not in f]
-    except (OSError, ValueError, IndexError):
+        # type. Only the lines of this inode number are split; its field is the one with two colons, the pid before it.
+        rows = [(int(f[i - 1]), f[i]) for f in (line.split() for line in Path('/proc/locks').read_text().splitlines()
+                                                if f'{inode} ' in line) if '->' not in f
+                for i in [next(n for n, field in enumerate(f) if field.count(':') == 2)] if f[i].endswith(inode)]
+    except (OSError, ValueError, StopIteration):
         return None
+    exact = [pid for pid, found in rows if found == key]
+    if exact or not rows:
+        return exact
+    try:
+        device = _lock_device(path)
+    except (OSError, ValueError, StopIteration):
+        device = None
+    if device is None:
+        return [pid for pid, _ in rows]                        # cannot be told apart: counted, never taken for free
+    real = os.path.realpath(path)
+    return [pid for pid, found in rows if found == f'{device}{inode}' and _has_open(pid, stat, real) is not False]
 
 
 def lock_holder(path) -> str | None:
     """Who holds the flock on `path` (the run adapter's session lock), read from /proc/locks WITHOUT taking the lock: a
     probe that took it, even shared, would make a real run that connects at that moment fail. "a run started from a
-    command line (process 123, started 18:49: python -m gator_workbench.cli run ...)", or None: nobody, or not Linux."""
+    command line (process 123, started 18:49: python -m gator_workbench.cli run ...)", or None: nobody, or not Linux.
+    A holder that cannot be looked at holds it all the same: /proc/locks keeps the pid of the process that TOOK a flock,
+    and a shell queue's `exec 9>>"$QUEUE_LOCK"; flock -n 9` takes it in flock(1), which ends at once (tried
+    2026-12-01: "a queue works in this session" was not said, and the page's work went into the queue's session)."""
     import os
     from datetime import datetime
     from pathlib import Path
     process_file = lambda pid, part: Path(f'/proc/{pid}/{part}')
+    pids = lock_pids(path)
+    if not pids:
+        return None
+    pid = next((p for p in pids if p > 0 and process_file(p, 'stat').exists()), pids[0])
     try:
-        pids = lock_pids(path)
-        if not pids:
-            return None
-        pid = pids[0]
         for _ in range(3):                                         # a lane of a run: name the process that started it
             argv = [a for a in process_file(pid, 'cmdline').read_bytes().decode(errors='replace').split('\0') if a]
             if not any('multiprocessing' in a for a in argv):
@@ -144,7 +220,8 @@ def lock_holder(path) -> str | None:
             'btime '))
         started = datetime.fromtimestamp(boot + int(fields[19]) / os.sysconf('SC_CLK_TCK')).strftime('%H:%M')
     except (OSError, ValueError, IndexError, StopIteration):
-        return None
+        return (f'a process that cannot be looked at (process {pid}: it has ended and left the lock to a descriptor it '
+                "passed on, as a shell queue's flock -n does, or it is another user's)")
     command = ' '.join([Path(argv[0]).name, *argv[1:]]) if argv else '?'
     kind = next((label for marker, label in _HOLDERS if marker in command), 'a process')
     return redact(f'{kind} (process {pid}, started {started}: {command}', 300) + ')'

@@ -9,6 +9,7 @@ fake of `fakes_virtuoso`."""
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 from types import SimpleNamespace
@@ -294,6 +295,30 @@ def test_a_queue_between_two_runs_keeps_its_session(tmp_path, monkeypatch):
         queue.kill()
         queue.wait()
     assert paths.bridge_queue_lock(settings, 's2') == second_lock(settings).with_name('queue.lock')
+
+
+def shell_holder(lock):
+    """A queue that holds `lock` as docs/workbench.md says a shell queue does: `exec 9>>"$QUEUE_LOCK"; flock -n 9`.
+    /proc/locks then names flock(1), which ends at once, while the shell keeps the lock (record 7.490)."""
+    Path(lock).parent.mkdir(parents=True, exist_ok=True)
+    process = subprocess.Popen(['sh', '-c', 'exec 9>>"$1"; flock -n 9 || exit 3; echo held; exec sleep 60', 'sh',
+                                str(lock)], stdout=subprocess.PIPE, text=True)
+    assert process.stdout.readline() == 'held\n'
+    return process
+
+
+@pytest.mark.skipif(shutil.which('flock') is None, reason='the flock program (util-linux) is not installed')
+def test_a_shell_queue_between_two_runs_keeps_its_session(tmp_path, monkeypatch):
+    settings = connections(tmp_path)
+    holds(monkeypatch, {})
+    queue = shell_holder(paths.bridge_queue_lock(settings, 's2'))
+    try:
+        chosen = session_routing.choose('lab', cell=CELL, monitor=Monitor(lab='failed', lab2='ok'))
+        assert chosen.profile_id == 'lab', chosen.said                  # not the free-looking session 2
+        assert 'Virtuoso 2 (lab2) is busy: a queue works in this session' in chosen.said
+    finally:
+        queue.kill()
+        queue.wait()
 
 
 def test_a_choice_lets_go_of_its_own_reservation_only(tmp_path, monkeypatch):

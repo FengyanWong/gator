@@ -2,7 +2,12 @@
 (also static validation, `task_not_saved`), the task against its working copy in Virtuoso (the run adapter's
 no-simulation preflight), and a Maestro-measured task's Maestro test. Start refuses on a difference and creates nothing.
 FAKE check processes and the recorded ring-oscillator export only - no Virtuoso, no simulation."""
+import fcntl
 import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
 import sys
 
 import pytest
@@ -258,3 +263,65 @@ def test_the_no_simulation_check_leaves_the_deck_of_a_maestro_task_for_later(tmp
     Profile.recipe = 'ring_oscillator'                                         # any other task: a refusal is a failure
     outcome = profile_preflight.run('ring_osc', 'lab', tmp_path / 'work2')
     assert not outcome['ok'] and outcome['steps'][-1]['step'] == 'export' and 'not built yet' in outcome['steps'][-1]['detail']
+
+
+# ---- who holds a lock, where stat() and /proc/locks name the file by other devices (record 7.490) --------------------
+def _flock_holder(lock):
+    """Another process that holds the flock on `lock` until it is killed."""
+    process = subprocess.Popen([sys.executable, '-c', 'import fcntl, sys, time\nf = open(sys.argv[1], "a+")\n'
+                                'fcntl.flock(f, fcntl.LOCK_EX)\nprint("held", flush=True)\ntime.sleep(60)', str(lock)],
+                               stdout=subprocess.PIPE, text=True)
+    assert process.stdout.readline() == 'held\n'
+    return process
+
+
+def test_the_device_of_a_lock_is_the_one_proc_locks_names(tmp_path):
+    lock = tmp_path / 'session.lock'
+    with open(lock, 'a+') as stream:
+        fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        line = next(line for line in Path('/proc/locks').read_text().splitlines()
+                    if f' {os.getpid()} ' in line and line.split()[5].endswith(f':{lock.stat().st_ino}'))
+        assert consistency._lock_device(lock) == line.split()[5].rpartition(':')[0]
+
+
+def test_a_holder_is_found_where_stat_and_proc_locks_name_other_devices(tmp_path, monkeypatch):
+    """btrfs, and an overlay whose layers are on two file systems: stat() names the file by another device than
+    /proc/locks does (stat 00:2b:9, /proc/locks 00:2a:9). Here /proc/locks is made to say what an overlay's would."""
+    lock = tmp_path / 'session.lock'
+    holder = _flock_holder(lock)
+    try:
+        st = lock.stat()
+        text = Path('/proc/locks').read_text()
+        line = next(line for line in text.splitlines() if f' {holder.pid} ' in line)
+        named = text.replace(line, line.replace(line.split()[5], f'ff:ff:{st.st_ino}'))     # as an overlay names it
+        read_text = Path.read_text
+        monkeypatch.setattr(Path, 'read_text', lambda self, *a, **k: named
+                            if str(self) == '/proc/locks' else read_text(self, *a, **k))
+        monkeypatch.setattr(consistency, '_lock_device', lambda path: 'ff:ff')          # the file system's own device
+        assert consistency.lock_pids(lock) == [holder.pid]
+        assert f'process {holder.pid},' in consistency.lock_holder(lock)
+        monkeypatch.setattr(consistency, '_lock_device', lambda path: 'fe:fe')          # a file of another file system
+        assert consistency.lock_pids(lock) == []
+        monkeypatch.setattr(consistency, '_lock_device',
+                            lambda path: (_ for _ in ()).throw(OSError('no fdinfo')))  # cannot be told: counted
+        assert consistency.lock_pids(lock) == [holder.pid]
+    finally:
+        holder.kill()
+        holder.wait()
+
+
+@pytest.mark.skipif(shutil.which('flock') is None, reason='the flock program (util-linux) is not installed')
+def test_a_lock_whose_taker_has_ended_is_still_held(tmp_path):
+    """A shell queue: exec 9>>"$QUEUE_LOCK"; flock -n 9 - /proc/locks names flock(1), which ends at once."""
+    queue = tmp_path / 'queue.lock'
+    shell = subprocess.Popen(['sh', '-c', 'exec 9>>"$1"; flock -n 9 || exit 3; echo held; exec sleep 60', 'sh',
+                              str(queue)], stdout=subprocess.PIPE, text=True)
+    try:
+        assert shell.stdout.readline() == 'held\n'
+        [pid] = consistency.lock_pids(queue)
+        assert pid != shell.pid and not Path(f'/proc/{pid}').exists()
+        assert consistency.lock_holder(queue).startswith(f'a process that cannot be looked at (process {pid}:')
+    finally:
+        shell.kill()
+        shell.wait()
+    assert consistency.lock_holder(queue) is None

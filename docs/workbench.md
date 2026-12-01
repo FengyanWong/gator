@@ -1523,6 +1523,10 @@ ask: an ngspice connection, a Virtuoso connection without a bridge settings file
 One thing differs: a run whose worker has started but does not hold the session lock yet is not yet a run that
 works on the connection. It has not contacted Virtuoso yet either.
 
+Where `stat()` names the lock file by another device than `/proc/locks` does - on btrfs, and on an overlay whose layers
+are on two file systems - the look takes the device of the file's mount (`consistency._lock_device`, record 7.490).
+Before, a held lock read as free there: on such an overlay 14 tests that hold one failed.
+
 ### Connecting from the panel (added 2026-09-20, user request)
 
 The left panel walks through the three steps of bringing the link up:
@@ -2924,8 +2928,11 @@ connection's sessions sit under one name (`session_group`); what the page starts
   "busy" step says the same.
 - **A queue keeps its session** (`paths.bridge_queue_lock`, `<session folder>/queue.lock`): between two runs of a queue
   the session lock is free for a moment, and work from the page sent there would make the queue's next run fail. A
-  queue holds its session's queue lock for its whole life (a shell queue: `exec 9>>"$QUEUE_LOCK"; flock -n 9`). Round 2's
-  queue of 2026-10-14 is older than this lock and holds none: until it ends, page work on `lab`/`asz` can still meet it.
+  queue holds its session's queue lock for its whole life (a shell queue: `exec 9>>"$QUEUE_LOCK"; flock -n 9`).
+  `/proc/locks` names the process that took a lock, here flock(1), which ends at once: until record 7.490 the look took
+  such a lock for a free one, and work from the page went into the queue's session. A holder that has ended now counts.
+  Round 2's queue of 2026-10-14 is older than this lock and holds none: until it ends, page work on `lab`/`asz` can
+  still meet it.
 - **Virtuoso's own lock.** A cell one Virtuoso holds open for editing cannot be written through another (record 7.311;
   record 7.350 met it on the published reference). Before choosing, the sessions whose answer can change the choice - a
   busy one, and the free ones when more than one is free - are asked how they hold the task's cell (`cell_hold.look`,
@@ -3923,10 +3930,13 @@ followed by a look at these helpers, made by Virtuoso itself on its own host. A 
 **no Maestro session and no ADE window open** - then no helper can be in use - and the helper belongs to this Virtuoso
 (or to one that no longer runs), was there right after the close and is still there 3 seconds later; one that is ending
 by itself is left to end. While you keep a Maestro window open, nothing is looked at and nothing is removed. No other
-process is ever touched. What was removed, and how much memory it gave back, is one line in the step's `bridge.log`.
-The look cannot fail the read or write it follows: if it cannot be made, nothing is removed and the work goes on. It
-costs half a second after a close, three when a helper has to be removed, and it runs only when the workbench closes a
-Maestro session - a run started from an older copy of the code does not make it.
+process is touched, but for one case the look cannot tell apart (record 7.490): a Virtuoso of the same user in a
+container of its own on that host. Its helpers name it by its process number inside the container, under which the look
+finds no Virtuoso, so they count as helpers of one that no longer runs. The tests run the look over their own stand-ins
+only. What was removed, and how much memory it gave back, is one line in the step's `bridge.log`. The look cannot fail
+the read or write it follows: if it cannot be made, nothing is removed and the work goes on. It costs half a second
+after a close, three when a helper has to be removed, and it runs only when the workbench closes a Maestro session - a
+run started from an older copy of the code does not make it.
 
 **Starting a circuit that does not start by itself: initial conditions** (added 2026-09-22, user request). An
 oscillator has a symmetric DC operating point and stays in it for the whole simulation, so a ring oscillator measured
@@ -4154,10 +4164,12 @@ one on a cell: every real run, Corner check and check takes the run adapter's se
 "Adapter state"; a second Virtuoso session has its own, and every cell has one - record 7.311). When one of them is
 taken, the check reads nothing from Virtuoso and says so in one step, "Another real run is using Virtuoso": who holds
 the lock (a run started from a workbench page, from a command line, a Corner check, or another check; its process
-number, start time and command line, read from `/proc/locks` without taking the lock) and that nothing in the task needs
-changing - check again when that run has ended. A Start, Baseline simulation or Resume is refused with the same words.
-Before 7.207 this read "The run adapter could not use the working copy ... BlockingIOError" with the advice for a changed
-copy (press Save task), which was wrong: a run started from a command line or another session is not shown on the page.
+number, start time and command line, read from `/proc/locks` without taking the lock; one that has ended and left the
+lock to a descriptor it passed on, as a shell queue's flock(1) does, by its number only, record 7.490) and that nothing
+in the task needs changing - check again when that run has ended. A Start, Baseline simulation or Resume is refused with
+the same words. Before 7.207 this read "The run adapter could not use the working copy ... BlockingIOError" with the
+advice for a changed copy (press Save task), which was wrong: a run started from a command line or another session is
+not shown on the page.
 
 Not compared: an original cell against a copy the workbench made of it before 2026-09-23. Such a copy was made once,
 and a later change of the original is not taken over. Since then the working copy is the cell you declared, so there

@@ -989,7 +989,7 @@ def test_a_line_of_the_file_systems_device_counts_unless_a_namesake_explains_it(
     monkeypatch.setattr(consistency, '_keepers', lambda stat, only=None, names=None, number=None: (
         [], Counter({os.getpid(): 1})))
     assert consistency._lock_look(lock) == ([], False) and consistency.lock_holder(lock) is None
-    proc_locks(monkeypatch, line, line.replace('1:', '2:'))
+    proc_locks(monkeypatch, line, line.replace('1:', '2:', 1))                         # the line's number only
     assert consistency._lock_look(lock) == ([os.getpid()], True)
     # ... and only the lines of the taker it names: a namesake's lock of another process explains none of these
     proc_locks(monkeypatch, line)
@@ -1102,7 +1102,10 @@ def test_of_the_takers_listed_the_one_that_cannot_be_read_is_named(tmp_path, mon
     first, second = (subprocess.Popen([sys.executable, '-c', 'import sys\nsys.stdin.read()'], stdin=subprocess.PIPE)
                      for _ in range(2))
     try:
-        proc_locks(monkeypatch, line_of(first.pid, key_of(lock)), line_of(second.pid, key_of(lock)).replace('1:', '2:'))
+        # the second line's number only: the key holds "1:" too where the device's minor number ends in 1, as a
+        # disk's first partition's (08:01) does: the test failed so on GitHub
+        proc_locks(monkeypatch, line_of(first.pid, key_of(lock)),
+                   line_of(second.pid, key_of(lock)).replace('1:', '2:', 1))
         with unreadable(monkeypatch, second.pid):
             holder = consistency.lock_holder(lock)
             assert holder.startswith(f'a process (process {second.pid}, started '), holder

@@ -39,7 +39,7 @@ with ExperimentStore('/home/your-user/gator-records') as store:
     # 然后按原来方式进入 env context、reset/step 或 collect_episode。
 ```
 
-多进程使用 `manager, store = start_service(root, config)`，将 `RunRecorder(store, run_id)` 传给 `collect_parallel_episodes(..., recorder=...)`，主进程使用同一个 store 创建 replay。最后先 `store.close()`，再 `manager.shutdown()`。不要把线程内的 `ExperimentStore` 本体传入 spawned worker。
+多进程使用 `manager, store = start_service(root, config)`，将 `RunRecorder(store, run_id)` 传给 `collect_parallel_episodes(..., recorder=...)`，主进程使用同一个 store 创建 replay。最后先 `store.close()`，再 `manager.shutdown()`。不要把线程内的 `ExperimentStore` 本体传入 spawned worker。`start_service()` 在系统临时目录（`TMPDIR`，未设置时为 `/tmp`）下建立 Unix socket `gator-writer-<32 个字符>.sock`；socket 路径最长 107 字节，所以临时目录的路径最多 56 个字节，更长时服务无法启动（`OSError: AF_UNIX path too long`；记录 7.490 实测：56 可以，57 不行）。
 
 内置 `NativeEnvironmentFactory` 在构造环境时传入 recorder，不生成每个 worker 的重复 JSON config/图。自定义 factory 可实现 `create_recorded(lane, recorder)`，在其中将 recorder 传给 `CircuitSizingEnv`；只有 `__call__(lane)` 的旧 factory 仍兼容，但其构造时已写出的文件不会被擅自删除。
 
@@ -60,7 +60,7 @@ Python float 使用 float64 的无损往返表示，整数保持整数；数值�
 
 静态 task 记录现有 reward 版本、min/max/range 方向、单位、目标/scale/weight、容差 0、变量顺序/单位/domain/bounds/step、参数绑定和 `absolute-group-v1` 转换规则。模板、分析与提取代码作为项目自有资产保存。实测 Spectre 版本从已有输出日志读取，取不到明确记录 unavailable；不能凭库版本推断 simulator 版本。
 
-`create_run()` 保存项目 `src/`、`examples/`、依赖版本、显式选择的配置及模板。Git 可用时记录 commit、相关 tracked diff 和当前源码；没有 Git 元数据时标记 unavailable，仍保存源码快照，包括未跟踪的项目源码。`git` 程序本身必须已安装：`project_snapshot()` 直接调用它，未安装时 `create_run()` 以 `FileNotFoundError` 失败（记录 7.490；该文件在优化器源码摘要之内，未作修改，相关测试在没有 `git` 的机器上跳过）。记录服务（`start_service()`）在系统临时目录（`TMPDIR`，未设置时为 `/tmp`）下建立 Unix socket `gator-writer-<32 个字符>.sock`，socket 路径最长 107 字节，所以临时目录的路径最多 56 个字符；更长时服务无法启动（`OSError: AF_UNIX path too long`，记录 7.490 实测：56 可以，57 不行）。不会把“只有 commit”当作可复现性证据。模型文件请使用 `provenance.fingerprint()` 记录路径/版本/哈希；并行 CDF 入口保留已有 PDK 指纹、model 路径、section 和参数表。**不复制 PDK、安装目录、许可证或连接凭据；重跑仍需要原有 PDK、Virtuoso Bridge 和 Virtuoso/Spectre 环境。**
+`create_run()` 保存项目 `src/`、`examples/`、依赖版本、显式选择的配置及模板。Git 可用时记录 commit、相关 tracked diff 和当前源码；没有 Git 元数据时标记 unavailable，仍保存源码快照，包括未跟踪的项目源码。`git` 程序本身必须已安装：`project_snapshot()`（`src/analog_optimizer/recording/provenance.py`）直接调用它，未安装时 `create_run()` 以 `FileNotFoundError` 失败（记录 7.490；该文件在优化器源码摘要之内，未作修改，相关测试在没有 `git` 的机器上跳过）。不会把“只有 commit”当作可复现性证据。模型文件请使用 `provenance.fingerprint()` 记录路径/版本/哈希；并行 CDF 入口保留已有 PDK 指纹、model 路径、section 和参数表。**不复制 PDK、安装目录、许可证或连接凭据；重跑仍需要原有 PDK、Virtuoso Bridge 和 Virtuoso/Spectre 环境。**
 
 低层调用也可使用 `store.call('begin', run_id, task_id, graph_id, request, eval_id=...)`、`start`、`finish` 记录单独验证/重试。每个 corner/随机样本分别使用独立 eval_id，携带 corner_id/sample_id/seed；不会按相同尺寸合并随机重复。缓存记录必须引用已提交原 evaluation，关键参数/原始指标核验一致，不能再调 `start` 或增加 Spectre invocation。此模块不新增缓存、重试、PVT 或 MC 调度。
 

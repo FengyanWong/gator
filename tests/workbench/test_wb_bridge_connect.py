@@ -13,7 +13,7 @@ from gator_workbench.bridge_connect import BridgeConnector, ciw_lines, describe,
 from gator_workbench.connection import ConnectionMonitor, LAYERS, run_layers
 from gator_workbench.storage.atomic import read_jsonl
 from helpers import bridge_settings as settings, workbench_app   # noqa: F401 - an imported fixture belongs to this module
-from fakes_connection import FakeBridge, FakeTunnel, SETUP
+from fakes_connection import FakeBridge, FakeTunnel, SETUP, bridge_reason_here
 
 
 def connect(settings, **behaviour):
@@ -159,7 +159,7 @@ def test_the_real_connect_process_starts_nothing_without_a_profile(tmp_path):
     """REAL process (no fixture), no connection file: it must refuse before any SSH call."""
     result = BridgeConnector().connect('lab')
     assert not result['ok'] and result['action'] == 'failed'
-    assert result['reason_code'] in ('connection_file_missing', 'bridge_not_importable', 'bridge_version_unverified')
+    assert result['reason_code'] == (bridge_reason_here() or 'connection_file_missing')
 
 
 # ------------------------------------------------------------------------------- status sentence

@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from gator_workbench import consistency, profile_preflight, runs, schema, tasks, virtuoso_setup as vs
 from gator_workbench.validation import validate
 from helpers import bridge_is_importable, MOCK_TASK, probe, roots_for, workbench_app   # noqa: F401 - an imported fixture belongs to this module
+from helpers import holder_of, let_go
 from task_save_support import config as cell_config, ready, save, saved_ring, task_config
 from fakes_virtuoso import maestro_netlister, SETUP, setup_writer
 
@@ -158,7 +159,6 @@ def test_a_start_is_refused_on_a_difference_and_the_check_is_recorded_when_it_pa
 def test_a_busy_virtuoso_is_named_and_the_task_is_not_blamed(tmp_path, monkeypatch):
     """Record 7.207: while a command-line run held the adapter's session lock, Check now said "BlockingIOError" with the
     advice for a changed working copy (press Save task). Now it says who holds Virtuoso, and does not even read it."""
-    import subprocess
     from gator_workbench.paths import bridge_state_dir
     cfg = saved_ring(tmp_path)
     # the lock was taken between the look for a holder and the adapter's connect: the adapter's refusal says the same
@@ -171,11 +171,8 @@ def test_a_busy_virtuoso_is_named_and_the_task_is_not_blamed(tmp_path, monkeypat
     lock.parent.mkdir(parents=True, exist_ok=True)
     lock.touch()
     assert consistency.lock_holder(lock) is None and consistency.lock_holder(tmp_path / 'missing') is None
-    holder = subprocess.Popen([sys.executable, '-c', 'import fcntl, sys, time\nf = open(sys.argv[1], "a+")\n'
-                               'fcntl.flock(f, fcntl.LOCK_EX)\nprint("held", flush=True)\ntime.sleep(60)', str(lock)],
-                              stdout=subprocess.PIPE, text=True)
+    holder = holder_of(lock)                        # ends with its input: none is left when pytest itself is killed
     try:
-        assert holder.stdout.readline() == 'held\n'
         assert consistency.lock_holder(lock).startswith(f'a process (process {holder.pid}, started ')
         monkeypatch.setattr(profile_preflight, 'preflight', lambda *a, **kw: pytest.fail('Virtuoso was read while it is busy'))
         result = consistency.check(probe(tmp_path), 'lab', cfg)
@@ -187,8 +184,7 @@ def test_a_busy_virtuoso_is_named_and_the_task_is_not_blamed(tmp_path, monkeypat
             runs.prepare_run(cfg, roots_for(tmp_path), allow_real=True, monitor=probe(tmp_path))
         assert str(refused.value).startswith('Not started: another real run is using Virtuoso')
     finally:
-        holder.kill()
-        holder.wait()
+        let_go(holder)
     assert consistency.lock_holder(lock) is None
 
 

@@ -139,7 +139,8 @@ def session_idle(profile_id) -> bool:
     WSL) at the descriptors of this user's processes, record 7.490: the lock is not taken, and no run folder is read.
     False whenever that cannot be said - a name that is not set up, a connection that is no Virtuoso connection with a
     bridge settings file (an ngspice run takes no such lock), a machine without /proc/locks - and the caller looks at
-    the runs themselves."""
+    the runs themselves. Not certain in such a container: a lock kept only by another user's processes, or only by
+    processes outside it, is not seen there (`consistency.lock_pids`)."""
     try:
         settings = connection.load_profiles()['profiles'].get(profile_id)
         if (not isinstance(settings, dict) or connection.entry_kind(settings) not in connection.SESSION_KINDS

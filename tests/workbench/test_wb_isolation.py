@@ -3,6 +3,7 @@ import ast
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 
@@ -97,6 +98,35 @@ def test_a_test_that_pytest_would_run_without_the_fixtures_is_refused(tmp_path):
     refused = 'would run without the fixtures of tests/workbench/conftest.py' in run.stdout
     assert refused or run.returncode == 0, run.stdout[-3000:] + run.stderr[-1000:]
     assert refused == (' error' in run.stdout.strip().splitlines()[-1]), run.stdout[-3000:]
+
+
+@pytest.mark.skipif(shutil.which('git') is None, reason='the git program is not installed')
+def test_a_git_command_of_the_tests_rewrites_no_index(tmp_path):
+    """A recording run of the optimizer asks `git status` and `git diff` about the repository the tests run from. Where
+    a tracked file's time has changed, both rewrite .git/index: a write outside the tests' folders, into the index
+    that several sessions share. tests/conftest.py switches that off for every git command the tests start (record
+    7.490). Shown on a repository of its own, with the two commands as the optimizer gives them."""
+    def git(*arguments, env=None):
+        return subprocess.run(['git', '-C', str(tmp_path), *arguments], capture_output=True, text=True, timeout=120,
+                              check=True, env=env).stdout
+    alone = dict({name: value for name, value in os.environ.items() if not name.startswith('GIT_')},
+                 HOME=str(tmp_path / 'no home'), XDG_CONFIG_HOME=str(tmp_path / 'no config'), GIT_CONFIG_NOSYSTEM='1')
+    tracked, index = tmp_path / 'tracked.py', tmp_path / '.git' / 'index'
+    git('init', '-q', env=alone)
+    tracked.write_text('x = 1\n')
+    git('add', 'tracked.py', env=alone)
+    git('-c', 'user.name=test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-q',
+        '-m', 'one file', env=alone)
+
+    def rewritten(env) -> bool:
+        os.utime(tracked, ns=(tracked.stat().st_atime_ns, tracked.stat().st_mtime_ns - 10**12))     # same bytes
+        before = index.read_bytes()
+        assert git('status', '--porcelain', '--', 'tracked.py', env=env) == ''
+        assert git('diff', '--binary', 'HEAD', '--', 'tracked.py', env=env) == ''
+        return index.read_bytes() != before
+    assert not rewritten(None)                                  # as the tests' processes run git
+    if not rewritten(alone):
+        pytest.skip('this git rewrites no index for a file whose time alone changed: nothing to show here')
 
 
 def test_every_variable_the_product_reads_is_decided_by_the_test_session():

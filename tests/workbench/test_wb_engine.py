@@ -138,15 +138,41 @@ def test_launch_limit_is_a_hard_cap(tmp_path):
     assert s['totals']['spectre_launches'] == 7 and s['totals']['candidate_evaluations_charged'] == 7
 
 
-def test_too_little_free_space_stops_a_run_before_its_first_evaluation(tmp_path):
+def test_the_free_space_limit_stops_a_run_only_below_it(tmp_path, monkeypatch):
     """Output settings' "min_free_bytes", 1 GiB by default. The other tests' runs ask for none (helpers.make_config), so
-    that a small or nearly full temporary disk does not end every one of them here; this run asks for more than any
-    disk has."""
-    layout, state = execute(make_config(tmp_path, output=dict(min_free_bytes=2**62)), tmp_path)
+    that a small or nearly full temporary disk does not end every one of them here; so this test shows both sides of
+    the limit, with a free space of its own instead of the machine's: a run goes on with the default limit and with
+    exactly what is free, starts nothing with one byte more, and one whose disk fills while it works dispatches nothing
+    more and keeps what it has recorded."""
+    room = dict(free=5 * 1024**3)
+    monkeypatch.setattr(engine_module.shutil, 'disk_usage',
+                        lambda path: SimpleNamespace(total=2 * room['free'], used=room['free'], free=room['free']))
+    free = room['free']
+    assert schema.OutputSettings.model_fields['min_free_bytes'].default == 1024**3
+    for limit in (1024**3, free):
+        root = tmp_path / f'room-{limit}'
+        layout, state = execute(make_config(root, run=dict(max_evaluations=6), output=dict(min_free_bytes=limit)), root)
+        assert state == 'completed' and len(by_seq(layout)) == 6, limit
+    root = tmp_path / 'short'
+    layout, state = execute(make_config(root, output=dict(min_free_bytes=free + 1)), root)
     s = summary(layout)
     assert state == 'failed' and s['stop_reason'] == 'insufficient_storage' and by_seq(layout) == []
-    assert s['error'].endswith(f'bytes free on the output filesystem (minimum {2**62})')
+    assert s['error'] == f'Only {free} bytes free on the output filesystem (minimum {free + 1})'
     assert s['totals']['candidate_evaluations_charged'] == 0 and s['totals']['spectre_launches'] == 0
+    # the disk fills during the run: once three evaluations are recorded, one byte less than the limit is free
+    check = engine_module.RunEngine._check_limits
+
+    def filling(self):
+        if self.dataset.last_seq >= 3:
+            room['free'] = free - 1
+        check(self)
+    monkeypatch.setattr(engine_module.RunEngine, '_check_limits', filling)
+    root = tmp_path / 'filling'
+    layout, state = execute(make_config(root, run=dict(max_evaluations=40), output=dict(min_free_bytes=free)), root)
+    s, recorded = summary(layout), by_seq(layout)
+    assert state == 'failed' and s['stop_reason'] == 'insufficient_storage' and 3 <= len(recorded) < 40
+    assert s['error'] == f'Only {free - 1} bytes free on the output filesystem (minimum {free})'
+    assert s['totals']['candidate_evaluations_charged'] == len(recorded)
 
 
 def test_consecutive_failures_stop_safely_with_data_saved(tmp_path):

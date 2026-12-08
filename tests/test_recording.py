@@ -396,6 +396,7 @@ def _joined(process):
     return process.exitcode
 
 
+@pytest.mark.usefixtures('room_for_recording_socket')
 def test_spawned_process_workers_share_one_writer(opamp, tmp_path):
     import multiprocessing
     from analog_optimizer.recording import start_service
@@ -553,7 +554,7 @@ NEEDS_GIT = pytest.mark.skipif(shutil.which('git') is None, reason='the git prog
 
 @NEEDS_GIT
 def test_project_snapshot_captures_uncommitted_sources_without_pdk(tmp_path, monkeypatch):
-    from analog_optimizer.recording.provenance import project_snapshot, fingerprint
+    from analog_optimizer.recording.provenance import project_snapshot
     # A folder outside Git, also where pytest's temporary folder is inside a work tree, or the tests run from a Git hook
     monkeypatch.setenv('GIT_CEILING_DIRECTORIES', str(tmp_path.parent))
     monkeypatch.delenv('GIT_DIR', raising=False)
@@ -562,6 +563,13 @@ def test_project_snapshot_captures_uncommitted_sources_without_pdk(tmp_path, mon
     snapshot = project_snapshot(tmp_path, ['project.py'])
     assert snapshot['git_commit'] is None and snapshot['git_status'] == 'unavailable'
     assert snapshot['files']['project.py'] == source.read_bytes()
+
+
+def test_a_fingerprint_and_the_refusal_of_a_licence_file_need_no_git(tmp_path):
+    """The two checks of a snapshot that call no program: they run where git is not installed too (record 7.490)."""
+    from analog_optimizer.recording.provenance import project_snapshot, fingerprint
+    source = tmp_path / 'project.py'
+    source.write_text('x = 1.234567890123456\n')
     assert fingerprint(source)['bytes'] == source.stat().st_size
     (tmp_path / 'license.dat').write_text('do not copy')
     with pytest.raises(ValueError):

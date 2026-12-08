@@ -33,6 +33,7 @@ def settings():
                 pretrain_steps=2, test_steps=2, batch_size=2, max_calls=40)
 
 
+@pytest.mark.usefixtures('room_for_recording_socket')
 def test_recorded_parallel_seeds_match_serial_and_keep_replays_isolated(opamp, tmp_path):
     torch.set_num_threads(1)
     factory = BenchmarkFactory('synthetic')
@@ -103,6 +104,7 @@ NEEDS_GIT = pytest.mark.skipif(shutil.which('git') is None, reason='the git prog
                                'records the code version with it')
 
 
+@pytest.mark.usefixtures('room_for_recording_socket')
 @NEEDS_GIT
 def test_benchmark_cli_recording_and_parallel_budget(tmp_path):
     config = tmp_path/'recording.json'

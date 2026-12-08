@@ -69,6 +69,8 @@ left = [n for n, c in cached.items() if (len(c) if isinstance(c, dict) else c.ca
 print(len(cached), left)
 '''
     modules = sorted({name.rpartition('.')[0] for name in module_caches()})
+    for module in modules:          # this process registers them too: run alone, the test had imported none of them
+        importlib.import_module('gator_workbench.' + module)
     env = dict(os.environ, PYTHONPATH=str(ROOT / 'src'), OMP_NUM_THREADS='1')
     done = subprocess.run([sys.executable, '-c', script, *modules], capture_output=True, text=True, env=env, timeout=300)
     assert done.returncode == 0, done.stderr[-2000:]

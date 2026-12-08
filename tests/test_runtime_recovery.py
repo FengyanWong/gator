@@ -190,6 +190,7 @@ NEEDS_GIT = pytest.mark.skipif(shutil.which('git') is None, reason='the git prog
                                'records the code version with it')
 
 
+@pytest.mark.usefixtures('room_for_recording_socket')
 @NEEDS_GIT
 def test_parallel_cli_resumes_periodic_checkpoint_twice_with_cumulative_counts(opamp, tmp_path, monkeypatch):
     monkeypatch.syspath_prepend(str(ROOT / 'examples'))
@@ -288,6 +289,7 @@ def test_environment_report_failure_still_restores_and_closes(opamp, tmp_path, m
 
 
 # ---- Synthetic CLI checkpoint continuation
+@pytest.mark.usefixtures('room_for_recording_socket')
 @NEEDS_GIT
 def test_synthetic_cli_resumes_periodic_counters(tmp_path):
     import subprocess

@@ -243,8 +243,11 @@ def test_the_ngspice_check_launches_nothing_that_survives_it_and_uses_no_shell()
 
 def test_REAL_remote_command_line_runs_under_sh_and_leaves_no_file_behind(tmp_path, monkeypatch):
     """REAL `sh`, fake ngspice: the remote command is executed as the remote shell would, minus the network. The program
-    is named as a profile names it - not at all, or by a path - and never by the temporary folder's own path, which may
-    hold what an "ngspice_bin" setting may not: the @ of /tmp/pytest-of-<user>, a space (record 7.490)."""
+    is named as a profile names it - not at all, or by a path - and by the temporary folder's own path only where that
+    is one an "ngspice_bin" setting may hold: not with the @ of /tmp/pytest-of-<user>, or a space (record 7.490)."""
+    if os.pathsep in str(tmp_path):
+        pytest.skip(f'the temporary folder has a "{os.pathsep}" in its path and cannot be put on the PATH: {tmp_path}. '
+                    'Give pytest another one: --basetemp=<folder>')
     fake, seen = tmp_path / 'ngspice', tmp_path / 'deck-seen'
     fake.write_text('#!/bin/sh\nif [ "$1" = "--version" ]; then echo "** ngspice-99 : fake"; exit 0; fi\n'
                     f'[ "$1" = "-b" ] && grep -q "^r2 out 0 1k" "$2" && echo "$2" > {shlex.quote(str(seen))} '
@@ -261,7 +264,8 @@ def test_REAL_remote_command_line_runs_under_sh_and_leaves_no_file_behind(tmp_pa
         def run(self, argv, **kwargs):
             assert argv[0] == 'ssh' and argv[-3] == '--'
             return super().run(['sh', '-c', argv[-1]], **kwargs)
-    for setting in ({}, dict(ngspice_bin='./ngspice')):
+    absolute = [dict(ngspice_bin=str(fake))] if ngspice_link.PROGRAM.match(str(fake)) else []
+    for setting in ({}, dict(ngspice_bin='./ngspice'), *absolute):
         layers = ngspice_link.run_layers(ShellInsteadOfSsh(), dict(kind='ngspice_ssh', ssh_host='sim-host', **setting))
         assert set(states(layers).values()) == {'ok'} and layers[2]['details']['version'] == '99', setting
         deck = Path(seen.read_text().strip())

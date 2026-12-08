@@ -117,6 +117,22 @@ OK_BODY = f'print(json.dumps(dict(layers={layers_json()!r})))'
 REPO = Path(__file__).resolve().parents[2]
 
 
+def bridge_reason_here():
+    """What is true of virtuoso-bridge for the worker interpreter of THIS machine, found without the product: the reason
+    code a real check must give for the bridge package - 'bridge_not_importable', 'bridge_version_unverified' - or None
+    where the verified version is installed. The tests of the real probe and connect processes take what they expect
+    from here: accepting either code on every machine let a product pass that names the wrong one (record 7.490)."""
+    import subprocess
+    code = ('import importlib.metadata\n'
+            'try:\n    import virtuoso_bridge\n    print(importlib.metadata.version("virtuoso-bridge"))\n'
+            'except Exception:\n    print("-")\n')
+    seen = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True, timeout=60,
+                          env=connection.worker_environment(), cwd=str(REPO)).stdout.strip()
+    if seen == '-':
+        return 'bridge_not_importable'
+    return None if seen == connection.VERIFIED_BRIDGE_VERSION else 'bridge_version_unverified'
+
+
 EXAMPLE = REPO / 'examples/circuits/ngspice_ota5_level1.cir'
 
 

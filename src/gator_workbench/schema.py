@@ -738,7 +738,8 @@ class OutputSettings(_Model):
         description='Cap on retained raw simulator output. Oldest retained failures are removed first, then '
                     'nothing else: models and primary data are never deleted automatically.')
     min_free_bytes: int = Field(1 * 1024**3, ge=0,
-        description='Dispatch pauses safely when free space on the output filesystem falls below this.')
+        description='A run dispatches nothing more and ends failed (stop reason insufficient_storage) while less than '
+                    'this is free on the output filesystem.')
 
 
 # --------------------------------------------------------------------------- research

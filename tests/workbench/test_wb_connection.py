@@ -15,7 +15,8 @@ from gator_workbench import connection, consistency, paths, runs, tasks
 from gator_workbench.connection import ConnectionMonitor, LAYERS, run_layers
 from gator_workbench.storage.atomic import read_jsonl
 from helpers import bridge_settings as settings, execute, make_config, roots_for, rows, summary, workbench_app   # noqa: F401 - an imported fixture belongs to this module
-from fakes_connection import FakeBridge, OK_BODY, fake_probe, layers_json, monitor_for, reasons, states, write_profiles
+from fakes_connection import FakeBridge, OK_BODY, bridge_reason_here, fake_probe, layers_json, monitor_for
+from fakes_connection import reasons, states, write_profiles
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -301,10 +302,11 @@ def test_real_probe_process_reports_the_true_state_of_this_environment(tmp_path)
     found, layer_states = reasons(result['layers']), states(result['layers'])
     # Dependency order holds even without a profile: layer 1 is checked first, and exactly ONE link is named.
     assert len(found) == 1 and result['overall'] == 'failed'
-    if layer_states['bridge_package'] == 'ok':                      # bridge importable by this interpreter
-        assert found == {'connection_profile': 'connection_file_missing'}
+    expected = bridge_reason_here()                 # what this machine holds, found without the product
+    if expected is None:                            # the verified bridge is importable by this interpreter
+        assert layer_states['bridge_package'] == 'ok' and found == {'connection_profile': 'connection_file_missing'}
     else:           # not importable (the development host: the bridge is in another venv), or not the verified version
-        assert found in ({'bridge_package': 'bridge_not_importable'}, {'bridge_package': 'bridge_version_unverified'})
+        assert found == {'bridge_package': expected}
         assert layer_states['connection_profile'] == 'not_checked'
     assert layer_states['tunnel'] == layer_states['daemon'] == 'not_checked'
     assert result['cost'] == dict(evaluations_charged=0, spectre_launches=0, note='Zero-cost observation; never a baseline.')

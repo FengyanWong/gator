@@ -111,6 +111,7 @@ def test_invalid_worker_limit_rejected_before_starting(value):
         collect_parallel_episodes(None, None, None, None, max_workers=value, episodes=1)
 
 
+@pytest.mark.usefixtures('room_for_recording_socket')
 def test_parallel_recording_with_shared_writer_and_durable_replay(opamp, tmp_path):
     from analog_optimizer.recording import start_service, RunRecorder
     from analog_optimizer.recording.codec import raw

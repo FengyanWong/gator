@@ -32,6 +32,16 @@ CLEARED_SWITCHES = ("GATOR_INFO_OUTPUTS", "GATOR_MODEL_LIBRARY", "GATOR_LOCAL_SC
                     "GATOR_AGENT_ASSET_ROOT")
 for _switch in CLEARED_SWITCHES:
     os.environ.pop(_switch, None)
+# A recording run of the optimizer asks `git status` and `git diff` about the repository the tests run from
+# (analog_optimizer/recording/provenance.py, under the source digest and left alone). Where a tracked file's time has
+# changed, both rewrite .git/index: a write outside the tests' folders, into the index that several sessions share. No
+# git command of the test processes or of what they start does so (record 7.490): GIT_OPTIONAL_LOCKS=0 keeps `git
+# status` from it, diff.autoRefreshIndex=false `git diff` (tried with git 2.43). The answers are the same.
+os.environ["GIT_OPTIONAL_LOCKS"] = "0"
+_git_settings = int(os.environ["GIT_CONFIG_COUNT"]) if os.environ.get("GIT_CONFIG_COUNT", "").isdigit() else 0
+os.environ[f"GIT_CONFIG_KEY_{_git_settings}"] = "diff.autoRefreshIndex"
+os.environ[f"GIT_CONFIG_VALUE_{_git_settings}"] = "false"
+os.environ["GIT_CONFIG_COUNT"] = str(_git_settings + 1)
 # The two folders the workbench keeps on this machine are folders of this test process's own, whatever is collected and
 # whatever the shell exports (record 7.490): its settings (configs/local/workbench) and the run adapter's state
 # (~/.local/state/gator/bridge-state: session and cell locks, journals). Decided at import, because a module-scoped
@@ -54,6 +64,29 @@ def _remove_own_settings(path=_settings_base, pid=os.getpid()):
 
 
 atexit.register(_remove_own_settings)
+
+
+def _socket_room(what, name):
+    """Skip where `name` in the system temporary folder is no path a Unix socket can have (107 bytes on Linux)."""
+    folder = tempfile.gettempdir()
+    longest = 107 - len(os.fsencode(name)) - 1
+    if len(os.fsencode(folder)) > longest:
+        pytest.skip(f"{what} is a Unix socket in the system temporary folder, whose path may have at most {longest} "
+                    f"bytes for it: {folder} has {len(os.fsencode(folder))}. Give a shorter one: TMPDIR=<folder>")
+
+
+# The optimizer makes two Unix sockets in the system temporary folder (tempfile.gettempdir(), not pytest's --basetemp):
+# recording/store.py start_service and backends/native_preparation.py preparation_session, both under the source digest.
+# A long TMPDIR, as a per-job folder of a cluster has, leaves no room for them: "OSError: AF_UNIX path too long"
+# (record 7.490; docs/workbench.md, "Start"). A test that opens one asks for its fixture and is skipped there.
+@pytest.fixture
+def room_for_recording_socket():
+    _socket_room("the recording service's address", "gator-writer-" + 32 * "x" + ".sock")
+
+
+@pytest.fixture
+def room_for_preparation_socket():
+    _socket_room("a preparation session's address", "gator-preparation-" + 32 * "x" + ".sock")
 
 
 @pytest.fixture(autouse=True, scope="session")

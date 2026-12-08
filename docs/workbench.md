@@ -112,8 +112,8 @@ The preload list also explicitly includes `pyarrow.compute`, used when selecting
 **The system temporary folder needs a short path (record 7.490).** The preparation session of a real run and the
 optimizer's recording service each open a Unix socket in the system temporary folder (`TMPDIR`, else `/tmp`):
 `gator-preparation-<32 characters>.sock` and `gator-writer-<32 characters>.sock`. A socket's path holds 107 bytes, so
-the folder's path may have at most 51 characters for a real run and 56 for a recording run (tried: 51 and 56 work, 52
-and 57 do not). With a longer one the session does not start: `OSError: AF_UNIX path too long` in the process that
+the folder's path may have at most 51 bytes for a real run and 56 for a recording run (tried: 51 and 56 work, 52 and
+57 do not). With a longer one the session does not start: `OSError: AF_UNIX path too long` in the process that
 would serve it, `EOFError` in the one that waits for it. `/tmp` is far below the limit; a per-job folder of a cluster
 may not be. Both sockets are made in the optimizer package (`native_preparation.py`, `recording/store.py`).
 
@@ -1548,8 +1548,9 @@ record 7.490):
    only). The step costs about 4 microseconds a descriptor: 45 ms for 10,900 descriptors of 300 processes on a loaded
    machine, 1 to 2 ms on this one as it stands.
 
-Before record 7.490 a held lock read as free in all three cases: on such an overlay 14 tests that hold a lock failed,
-and a shell queue's lock was never seen ("A queue keeps its session", below). What the look still does not see: a lock
+Before record 7.490 a held lock read as free on btrfs and on such an overlay (there 14 tests that hold a lock failed),
+and a lock whose taker had ended had no holder named, in a pid namespace of its own not even a process number: a shell
+queue's lock was never seen ("A queue keeps its session", below). What the look still does not see: a lock
 kept only by another user's processes or by processes outside the pid namespace, where `/proc/locks` leaves its line
 out. What it cannot tell apart counts as held, and the answer says so: on btrfs or such an overlay, a holder whose
 descriptors cannot be read may hold another file with the same inode number.
@@ -4195,9 +4196,11 @@ one on a cell: every real run, Corner check and check takes the run adapter's se
 "Adapter state"; a second Virtuoso session has its own, and every cell has one - record 7.311). When one of them is
 taken, the check reads nothing from Virtuoso and says so in one step, "Another real run is using Virtuoso": who holds
 the lock (a run started from a workbench page, from a command line, a Corner check, or another check; its process
-number, start time and command line, read from `/proc` without taking the lock. The process named is one that keeps
+number, start time and command line, read from `/proc` without taking the lock. The process named is one seen to keep
 the lock, which need not be the one that took it: for a shell queue it is the shell, not the flock(1) that has ended.
-A holder that cannot be looked at - another user's - is said to be one, record 7.490) and that nothing
+Where none is seen, a living taker whose descriptors are another user's is named like any other holder; a lock that
+nobody who can be looked at keeps - its taker has ended or was never a process here, and the keeper is another user's
+or outside the container - is said to be one, record 7.490) and that nothing
 in the task needs changing - check again when that run has ended. A Start, Baseline simulation or Resume is refused with
 the same words. Before 7.207 this read "The run adapter could not use the working copy ... BlockingIOError" with the
 advice for a changed copy (press Save task), which was wrong: a run started from a command line or another session is
@@ -4760,8 +4763,9 @@ The tests take nothing from the machine that runs them beyond the README's insta
   parallel run too) points the settings folder and the run adapter's state folder at a folder of its own, also where
   `GATOR_WORKBENCH_SETTINGS_DIR` or `GATOR_BRIDGE_STATE_DIR` is exported in the shell. An exported folder may be the
   real one: before, the module-scoped fixtures of three test files wrote its `settings.json`. The folder is removed
-  when the process ends. Each test under `tests/workbench` then gets folders of its own, as before, from the fixtures
-  of `tests/workbench/conftest.py`.
+  when the process ends normally; a pytest that is killed (a timeout, a cancelled job) leaves its
+  `gator-wb-test-settings-*` in the system temporary folder. Each test under `tests/workbench` then gets folders of
+  its own, as before, from the fixtures of `tests/workbench/conftest.py`.
 - **A test without those fixtures is refused.** pytest 9.1 drops every fixture of `tests/workbench/conftest.py` for the
   tests of a later argument when a whole file of `tests/` is named between two arguments under `tests/workbench`
   (`pytest tests/workbench/a.py tests/b.py tests/workbench/c.py`). Such a test would run without folders of its own
@@ -4773,17 +4777,27 @@ The tests take nothing from the machine that runs them beyond the README's insta
   in it names a `GATOR_*` variable that the session neither sets nor removes. A name the code would build from parts,
   or a variable of another prefix, is not seen by that test.
 - **Disk.** A run that a test starts has no free-space limit (`min_free_bytes=0` in `helpers.make_config`). The limit
-  has a test of its own in `test_wb_engine.py`: with less free space on its output file system than
-  `output.min_free_bytes` (1 GiB unless the configuration says otherwise) a run dispatches nothing and ends failed, with
-  the stop reason `insufficient_storage` ("not enough disk space" in the page).
+  has a test of its own in `test_wb_engine.py`, with a free space of the test's own in place of the machine's: with
+  less free space on its output file system than `output.min_free_bytes` (1 GiB unless the configuration says
+  otherwise) a run dispatches nothing more and ends failed, with the stop reason `insufficient_storage` ("not enough
+  disk space" in the page), at its start and when the disk fills while it works; with the default limit, and with
+  exactly what is free, it goes on.
+- **Git.** No git command of the tests rewrites the repository's index, which several sessions share. A recording run
+  of the optimizer asks `git status` and `git diff` about the repository the tests run from, and both rewrote
+  `.git/index` where a tracked file's time had changed. The session sets `GIT_OPTIONAL_LOCKS=0` and
+  `diff.autoRefreshIndex=false` for its processes and those they start (`tests/conftest.py`).
 - **Paths and names.** A path of the temporary folder is quoted wherever a test writes it into a shell line, and a file
   name beyond Latin-1 is used only where the locale can hold one.
 - **What a machine may lack.** A test that needs it is skipped and says why: the `git` program (the optimizer's
   recording runs call it), `flock`, ngspice, gawk or mawk, BoTorch, a bridge checkout, recorded evidence; a temporary
   folder under a plain path (`helpers.plain_path`: a model library is read only at a path of letters, digits and
   `_ . / + -`); a temporary folder from which programs can run (`helpers.runnable`: on a file system mounted noexec
-  the tests that write a stand-in program and run it are skipped). `--basetemp=<folder>` gives pytest another
-  temporary folder.
+  the tests that write a stand-in program and run it are skipped), and one without a colon in its path (the test
+  that puts it on the `PATH`). `--basetemp=<folder>` gives pytest another temporary folder. One need is of the
+  system temporary folder instead (`TMPDIR`, else `/tmp`), which `--basetemp` does not move: a path of at most 51
+  bytes, 56 for a recording run, for the optimizer's two Unix sockets ("Start", above). The eight tests that open
+  one are skipped where it is longer (`room_for_preparation_socket`, `room_for_recording_socket` in
+  `tests/conftest.py`); `TMPDIR=<folder>` gives another.
 - **Process numbers and mounts.** The suite passes in a pid namespace of its own (a container, WSL), where
   `/proc/locks` leaves out a lock whose taker has ended: two tests of a shell queue's lock failed there until the look
   read the processes' descriptors. `test_wb_lock_look.py` makes such a namespace itself, and an overlay whose layers
@@ -4791,6 +4805,10 @@ The tests take nothing from the machine that runs them beyond the README's insta
   thing, and where a namespace cannot be made (no `unshare`, user namespaces switched off, a container that hides
   parts of `/proc`) those two tests are skipped and say why. A process a test starts to hold a lock ends with its
   input (`helpers.holder_of`, `helpers.shell_queue`): none is left when pytest itself is killed.
+- **What is true of the machine is asked of the machine.** The two tests that run the real probe and connect
+  processes expect the reason that holds here for virtuoso-bridge, missing or of another version than the verified
+  one, found without the product (`fakes_connection.bridge_reason_here`): accepting either on every machine let a
+  product pass that names the wrong one.
 
 The header shows blocking issues as a red button, "N blocking issues": a press lists every one of
 them in full (level, where, message), including those that belong to no editor tab; the list

@@ -231,6 +231,7 @@ class OfflineNativeFactory(NativeEnvironmentFactory):
             max_steps=self.max_steps, stop_on_success=False, recorder=recorder)
 
 
+@pytest.mark.usefixtures('room_for_preparation_socket')
 @pytest.mark.parametrize('recorded', [False, True])
 def test_serial_native_preparation_overlaps_four_simulators_with_independent_replay(profile, tmp_path, monkeypatch, recorded):
     import torch

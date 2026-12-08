@@ -93,6 +93,10 @@ imported, also when the shell exports them (record 7.490), and they reach worker
 When one pytest command names files of both `tests/` and `tests/workbench`, name those of `tests/` first or last:
 pytest 9.1 drops the workbench fixtures for a `tests/workbench` argument that follows a whole file of `tests/` named
 after another `tests/workbench` argument, and those tests are refused with an error that says so (record 7.490).
+The test session also keeps git from rewriting the shared index (`GIT_OPTIONAL_LOCKS=0`, `diff.autoRefreshIndex=false`
+for every process the tests start). A test that opens one of the optimizer's Unix sockets (a recording service, a
+preparation session) asks for `room_for_recording_socket` or `room_for_preparation_socket` (`tests/conftest.py`): it is
+then skipped where the system temporary folder's path is too long for the socket.
 A scratch script that prepares a run must set both too - `tests/workbench/helpers.py` does so when
 imported, but a script using `gator_workbench` directly writes the user's live settings otherwise.
 `/mnt/d` is a 9p mount: a `stat` right after an atomic rename can transiently fail; use

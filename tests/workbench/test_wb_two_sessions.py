@@ -176,8 +176,8 @@ def test_check_now_says_which_lock_is_held_the_tasks_session_or_its_cell(tmp_pat
         assert corner_check.bridge_busy('second', 'real:ring_cdf') and corner_check.bridge_busy('lab', 'real:ring_cdf')
         step = consistency._busy_step(locks=(session, cell))
         assert step['step'] == 'busy' and not step['ok'] and step['fix'] == consistency.FIX_BUSY
-        assert f'The cell\'s lock ({cell}) is held by a process (process {working.pid}' in step['detail']
-        assert 'through another Virtuoso session' in step['detail']
+        assert (f'The cell is in use through another Virtuoso session: its lock ({cell}) is held by a process '
+                f'(process {working.pid}') in step['detail']
     finally:
         working.kill()
         working.wait()
@@ -190,7 +190,8 @@ def test_check_now_says_which_lock_is_held_the_tasks_session_or_its_cell(tmp_pat
         taken.wait()
     # the adapter's own refusal, when the cell was taken between the look and the connect
     late = consistency._busy_step('CellBusy: The cell LIB/cell is in use by another run, check or task save', (session, cell))
-    assert 'The cell\'s lock' in late['detail'] and 'another process (CellBusy' in late['detail']
+    assert 'The cell is in use through another Virtuoso session' in late['detail']
+    assert f'its lock ({cell}) is held by another process (CellBusy' in late['detail']
     assert 'session lock' in consistency._busy_step('BlockingIOError: [Errno 11]', (session, cell))['detail']
 
 

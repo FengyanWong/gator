@@ -113,8 +113,8 @@ commit. Its second test step runs the tests that failed once more, one at a time
 on a busy machine (records 7.196 and 7.437; records 7.487 and 7.488 removed the five known causes, and the step stays
 for the next one); it keeps `--dist loadgroup`, without which `--last-failed` does not find a grouped test again and
 passes without running it. A step before the tests lets an ordinary user make namespaces
-(`kernel.apparmor_restrict_unprivileged_userns=0`): without it the two tests of `test_wb_lock_look.py` that make a
-process namespace and an overlay of their own are skipped there (record 7.490). Pushing a changed workflow file needs
+(`kernel.apparmor_restrict_unprivileged_userns=0`): without it the five tests of `test_wb_lock_look.py` that make a
+process namespace or an overlay of their own are skipped there (record 7.490). Pushing a changed workflow file needs
 a token with the `workflow` scope (`gh auth status`).
 `CITATION.cff` says how to cite GATOR: keep it and the README's "Citing and licence" saying the same. The version in
 `pyproject.toml` stays 0.1.0 as long as `src/analog_optimizer/__init__.py` says 0.1.0: that file is under the source

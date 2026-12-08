@@ -133,14 +133,16 @@ class NoFramingMiddleware:
 
 
 def session_idle(profile_id) -> bool:
-    """Whether it is certain that nothing works in the Virtuoso session that connection `profile_id` reaches: no
-    process holds that session's lock, which every real run, corner check and task save holds for as long as it works
-    there (records 7.167, 7.311). One look at /proc/locks - and where that file does not list every lock (a container,
-    WSL) at the descriptors of this user's processes, record 7.490: the lock is not taken, and no run folder is read.
-    False whenever that cannot be said - a name that is not set up, a connection that is no Virtuoso connection with a
-    bridge settings file (an ngspice run takes no such lock), a machine without /proc/locks - and the caller looks at
-    the runs themselves. Not certain in such a container: a lock kept only by another user's processes, or only by
-    processes outside it, is not seen there (`consistency.lock_pids`)."""
+    """Whether nothing is seen to work in the Virtuoso session that connection `profile_id` reaches: no process is
+    seen to hold that session's lock, which every real run, corner check and task save holds for as long as it works
+    there (records 7.167, 7.311). One look at that lock (`consistency.lock_pids`: /proc/locks and, where it does not
+    name the file as stat() does - a free lock, and any on btrfs or an overlay over two file systems -, the descriptors
+    of the processes this user may read, record 7.490): the lock is not taken, and no run folder is read. False
+    whenever that cannot be said - a name that is not set up, a connection that is no Virtuoso connection with a
+    bridge settings file (an ngspice run takes no such lock), a machine without /proc/locks where no process is seen
+    to keep the lock - and the caller looks at the runs themselves. What the look cannot see is read as idle:
+    `consistency.lock_pids` says which locks those are (in a container, one kept only by another user's processes or
+    by processes outside it)."""
     try:
         settings = connection.load_profiles()['profiles'].get(profile_id)
         if (not isinstance(settings, dict) or connection.entry_kind(settings) not in connection.SESSION_KINDS

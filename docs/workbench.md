@@ -1521,39 +1521,71 @@ and it was asked first, at every gate - about ten times in one Save task.
 
 Since record 7.478 the question goes to the lock of the connection's Virtuoso session before any run is looked at.
 Every real run, corner check and task save holds that lock for as long as it works in the session, so while nobody
-holds it no run works on the connection, and that is the answer at once: one read of `/proc/locks`, without taking
-the lock. The look had grown with the run list. With 826 runs under the output root it took 5-10 s, and 12-26 s
-after a start of the backend, and every connection test, check and gate began with it - the test the page makes
-when it opens too - where the test itself takes 0.7 s. The backend's log of its checks never showed that: it times
-a test after the look. A connection test now takes about as long as the test itself. The runs are still looked at
-while the lock is held (the answer then names the run, and serves 3 s as before) and where there is no such lock to
-ask: an ngspice connection, a Virtuoso connection without a bridge settings file, a machine without `/proc/locks`.
+holds it no run works on the connection, and that is the answer at once, without taking the lock: two readings of
+`/proc/locks` and, since record 7.490, one of the descriptors of the processes this user may read (milliseconds, below).
+The look had grown with the run list. With 826 runs under the output root it took 5-10 s, and 12-26 s after a start of
+the backend, and every connection test, check and gate began with it - the test the page makes when it opens too - where
+the test itself takes 0.7 s. The backend's log of its checks never showed that: it times a test after the look. A
+connection test now takes about as long as the test itself. The runs are still looked at while the lock is held (the
+answer then names the run, and serves 3 s as before) and where there is no such lock to ask: an ngspice connection, a
+Virtuoso connection without a bridge settings file, a machine without `/proc/locks` where no process is seen to keep the
+lock.
 One thing differs: a run whose worker has started but does not hold the session lock yet is not yet a run that
 works on the connection. It has not contacted Virtuoso yet either.
 
-The look is made in up to three steps, a dearer one only where the one before cannot say (`consistency._lock_look`,
-record 7.490):
+The look is made in up to three steps, each only where the one before cannot say; the second, which reads what every
+process has open, is the dear one (`consistency._look`, record 7.490):
 
-1. `/proc/locks`: the lines with the file's device and inode number give the process that TOOK each lock.
-2. Where `stat()` names the lock file by another device than `/proc/locks` does - on btrfs, and on an overlay whose
-   layers are on two file systems - the lines with the device of the file's mount count (`consistency._lock_device`).
-   `/proc/locks` names a file of another layer or subvolume with the same inode number alike: such a line counts
-   unless a lock seen on that other file explains it.
-3. Who KEEPS a lock, read from the descriptors of the processes this user may look at (`consistency._keepers`: the
-   `lock:` lines of `/proc/<pid>/fdinfo/<n>`). A lock belongs to an open file, whoever took it. This step is taken
-   where step 2 found lines, and where `/proc/locks` has no line for the file but does not list every lock: only the
-   `/proc/locks` of the INITIAL pid namespace does. In a pid namespace of its own - a container, and by Microsoft's
-   description a WSL 2 distribution - the kernel leaves out a lock whose taker it cannot number there: one that has
-   ended, and one outside the namespace (`readlink /proc/self/ns/pid` says `pid:[4026531836]` in the initial namespace
-   only). The step costs about 4 microseconds a descriptor: 45 ms for 10,900 descriptors of 300 processes on a loaded
-   machine, 1 to 2 ms on this one as it stands.
+1. `/proc/locks`: the lines with the device `stat()` gives and the inode number the kernel names the file by give the
+   process that TOOK each lock. That number is `stat()`'s except where the device has major number 0 - an overlay, a
+   tmpfs, btrfs -: there it is read from a descriptor of the file (`consistency._kernel_inode`, Linux 5.14), for on
+   an overlay `stat()` gives another one for a file of the lower layer that has two names, once it was opened for
+   writing.
+2. Where the list has no such line, who KEEPS a lock is read from the descriptors of the processes this user may
+   look at (`consistency._keepers`: the `lock:` lines of `/proc/<pid>/fdinfo/<n>`). A lock belongs to an open file,
+   whoever took it, and a keeper seen there is certain. No line does not say by itself that the lock is free. In a
+   pid namespace of its own - a container, and by Microsoft's description a WSL 2 distribution - the kernel leaves
+   out a lock whose taker it cannot number there: one that has ended, and one outside the namespace (`readlink
+   /proc/self/ns/pid` says `pid:[4026531836]` in the initial namespace only). And everywhere a reading can lack the
+   line of a held lock: the kernel hands the list out about a page a read and takes each further read up at a
+   position in it, not at a lock, so when a lock before that position is let go one behind it is never shown
+   (`consistency._lock_list`; tried: 6 readings in 21,822 while 400 other locks came and went, and 3 in 4 where the
+   second review forced it). A reading can also show a lock twice: when the list has grown between two reads, the
+   next read shows again locks that were shown (tried: in a pid namespace of its own a lock held throughout was listed
+   2 to 27 times in 838 of 163,237 readings while 300 locks of the initial namespace came and went, and twice in
+   1,564,481 on a quiet machine). Nothing tells a whole reading from a cut one.
+3. Where no keeper is seen, the list is read once more, and the lines of the device of the file's mount count
+   (`consistency._lock_device`): on btrfs and on an overlay whose layers are on two file systems `/proc/locks` names
+   the file by that device, not by the one `stat()` gives. It names a file of another layer or subvolume with the same
+   inode number alike: such a line counts unless a lock seen on that other file explains it. Each reading is counted
+   on its own; where the two disagree, two more are read, and a taker counts where at least half of the readings
+   leave it a line - a tie counts -, so that one reading which lacks a line or shows one twice is outvoted; a reading
+   that cannot be made counts for nothing.
+
+Reading the descriptors costs about 8 microseconds a descriptor of a file and 3 for any other: 45 ms for 10,900
+descriptors of 300 processes on a loaded machine, 75 ms for 10,089 of 383 processes, 9,036 of them files, on a quiet
+one. A lock that `/proc/locks` does not name as `stat()` names the file - a free one anywhere, and any on btrfs or such
+an overlay - makes the look read them, the gate's question too (`api.app.session_idle`: a median of 1.7 ms among 83
+processes with 190 descriptors, 80 ms beside 300 more that hold 30 files each, where it was 0.07 ms while no line was
+taken for a free lock). One question of the page asks several locks - a look at the sessions each session's and queue's
+and the cell's, Check now's busy step two, up to three times between them for its words - and `consistency.one_reading`
+lets them share one reading; a choice with a cell looks at the sessions twice, before and after Virtuoso is asked about
+the cell, and a look reads them anew where it finds lines that only the descriptors can explain and the reading is older
+than the list. Before `one_reading`, one start in a pid namespace with 300 other processes read them ten times, 0.7 s.
 
 Before record 7.490 a held lock read as free on btrfs and on such an overlay (there 14 tests that hold a lock failed),
 and a lock whose taker had ended had no holder named, in a pid namespace of its own not even a process number: a shell
-queue's lock was never seen ("A queue keeps its session", below). What the look still does not see: a lock
-kept only by another user's processes or by processes outside the pid namespace, where `/proc/locks` leaves its line
-out. What it cannot tell apart counts as held, and the answer says so: on btrfs or such an overlay, a holder whose
-descriptors cannot be read may hold another file with the same inode number.
+queue's lock was never seen ("A queue keeps its session", below). What the look still reads as free although it is held
+(`consistency.lock_pids`): a lock that no process this user may look at is seen to keep, where `/proc/locks` has no line
+for it either - in a container one kept only by another user's processes or by processes outside it, and anywhere one
+whose line the first two readings lack, on btrfs or such an overlay also three of the four - and a flock that a FUSE
+file system keeps in its own server, which the kernel shows nowhere. Which processes are not seen:
+`consistency._locked_descriptors`. What the look cannot tell apart counts as held, and the answer says so: on btrfs or
+such an overlay, a holder whose descriptors cannot be read may hold another file with the same inode number; two
+identical locks on such a file - two shared flocks of one process, OFD locks of two - look like one lock seen through
+two descriptors; and readings may show the line of a lock on such a file more than once - the first two both, or one of
+them and one of the two more then read -, which while other processes take and let go locks fast is no rarity (the third
+review of record 7.490: 85 looks in 13,021 with 400 locks taken and let go 20,000 times a second).
 
 ### Connecting from the panel (added 2026-09-20, user request)
 
@@ -4191,20 +4223,25 @@ it stands and would be refused: set this size to 137.495 um in the cell, or move
 optimizer package's and is unchanged (its source digest); the check asks the package's own legalization, so it says
 exactly what a run would do.
 
-**When another real run holds Virtuoso** (record 7.207). Only one process works in a Virtuoso session at a time, and
-one on a cell: every real run, Corner check and check takes the run adapter's session lock (`session.lock` in the folder
+**When another real run holds Virtuoso** (record 7.207). Only one process works in a Virtuoso session at a time, and one
+on a cell: every real run, Corner check and check takes the run adapter's session lock (`session.lock` in the folder
 "Adapter state"; a second Virtuoso session has its own, and every cell has one - record 7.311). When one of them is
 taken, the check reads nothing from Virtuoso and says so in one step, "Another real run is using Virtuoso": who holds
 the lock (a run started from a workbench page, from a command line, a Corner check, or another check; its process
-number, start time and command line, read from `/proc` without taking the lock. The process named is one seen to keep
-the lock, which need not be the one that took it: for a shell queue it is the shell, not the flock(1) that has ended.
-Where none is seen, a living taker whose descriptors are another user's is named like any other holder; a lock that
-nobody who can be looked at keeps - its taker has ended or was never a process here, and the keeper is another user's
-or outside the container - is said to be one, record 7.490) and that nothing
-in the task needs changing - check again when that run has ended. A Start, Baseline simulation or Resume is refused with
-the same words. Before 7.207 this read "The run adapter could not use the working copy ... BlockingIOError" with the
-advice for a changed copy (press Save task), which was wrong: a run started from a command line or another session is
-not shown on the page.
+number, start time and command line, read from `/proc` without taking the lock, as bytes: the kernel keeps 15 bytes of a
+process's name and may cut a character in two. The process named is one seen to keep the lock, which need not be the one
+that took it: for a shell queue it is the shell, not the flock(1) that has ended. Where none is seen, a living taker
+whose descriptors cannot be read - another user's, as a rule - is named, with the words that it may have left the lock
+to another process; it lives while any of its threads does. For a lane of a run (multiprocessing) the run that started
+it is named - where the lane is that taker, with the words that its lane took the lock -, process 1 only where it is a
+Python program whose command line names a run (`gator-workbench run ...`, `python -m gator_workbench.cli run ...`: a
+container whose command is the run), not a shell that runs it; a lane whose run has ended is named "a lane of a run that
+is no longer there"; a lock that nobody who can be looked at keeps - its taker has ended or was never a process here,
+and the keeper is another user's or outside the container - is said to be one, record 7.490) and that nothing in the
+task needs changing - check again when that run has ended. A Start, Baseline simulation or Resume is refused with the
+same words. Before 7.207 this read "The run adapter could not use the working copy ... BlockingIOError" with the advice
+for a changed copy (press Save task), which was wrong: a run started from a command line or another session is not shown
+on the page.
 
 Not compared: an original cell against a copy the workbench made of it before 2026-09-23. Such a copy was made once,
 and a later change of the original is not taken over. Since then the working copy is the cell you declared, so there
@@ -4798,13 +4835,15 @@ The tests take nothing from the machine that runs them beyond the README's insta
   bytes, 56 for a recording run, for the optimizer's two Unix sockets ("Start", above). The eight tests that open
   one are skipped where it is longer (`room_for_preparation_socket`, `room_for_recording_socket` in
   `tests/conftest.py`); `TMPDIR=<folder>` gives another.
-- **Process numbers and mounts.** The suite passes in a pid namespace of its own (a container, WSL), where
-  `/proc/locks` leaves out a lock whose taker has ended: two tests of a shell queue's lock failed there until the look
-  read the processes' descriptors. `test_wb_lock_look.py` makes such a namespace itself, and an overlay whose layers
-  are two file systems, with `unshare` and a user namespace (`helpers.in_namespace`): the look is shown on the real
-  thing, and where a namespace cannot be made (no `unshare`, user namespaces switched off, a container that hides
-  parts of `/proc`) those two tests are skipped and say why. A process a test starts to hold a lock ends with its
-  input (`helpers.holder_of`, `helpers.shell_queue`): none is left when pytest itself is killed.
+- **Process numbers and mounts.** The suite passes in a pid namespace of its own (a container, WSL), where `/proc/locks`
+  leaves out a lock whose taker has ended: two tests of a shell queue's lock failed there until the look read the
+  processes' descriptors. `test_wb_lock_look.py` makes such a namespace itself - four tests: a shell queue's lock, a
+  `/proc` without its list of locks, a lane whose run has ended in a container whose process 1 is a Python program or a
+  shell, a run that is process 1 - and an overlay whose layers are two file systems, with `unshare` and a user namespace
+  (`helpers.in_namespace`): the look is shown on the real thing, and where a namespace cannot be made (no `unshare`,
+  user namespaces switched off, a container that hides parts of `/proc`) those five tests are skipped and say why. A
+  process a test starts to hold a lock ends with its input (`helpers.holder_of`, `helpers.shell_queue`): none is left
+  when pytest itself is killed.
 - **What is true of the machine is asked of the machine.** The two tests that run the real probe and connect
   processes expect the reason that holds here for virtuoso-bridge, missing or of another version than the verified
   one, found without the product (`fakes_connection.bridge_reason_here`): accepting either on every machine let a

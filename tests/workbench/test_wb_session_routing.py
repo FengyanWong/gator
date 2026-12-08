@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -178,12 +179,20 @@ def test_a_reservation_ends_when_its_worker_holds_the_lock(tmp_path, monkeypatch
 
 def test_a_reservation_ends_when_its_worker_ends_without_taking_the_lock(tmp_path, monkeypatch):
     """A short run - a one-design baseline - can end before anybody looks again: its session is free at once, not after
-    the reservation's time limit."""
+    the reservation's time limit, also while the ended worker is not yet collected (a zombie)."""
     connections(tmp_path)
     holds(monkeypatch, {})
     chosen = session_routing.choose('lab', monitor=Monitor())
     ended = subprocess.Popen([sys.executable, '-c', 'pass'])
-    ended.wait()
+    state = lambda: Path(f'/proc/{ended.pid}/stat').read_bytes().rsplit(b')', 1)[1].split()[0]
+    deadline = time.monotonic() + 10
+    while state() != b'Z':                                            # it has ended, and is not collected yet
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+    session_routing.started(chosen, ended.pid)
+    chosen = session_routing.choose('lab', monitor=Monitor())
+    assert chosen.profile_id == 'lab'
+    ended.wait()                                                      # collected: there is no such process now
     session_routing.started(chosen, ended.pid)
     assert session_routing.choose('lab', monitor=Monitor()).profile_id == 'lab'
     session_routing._RESERVED.clear()
@@ -298,6 +307,42 @@ def test_a_shell_queue_between_two_runs_keeps_its_session(tmp_path, monkeypatch)
         assert chosen.profile_id == 'lab', chosen.said                  # not the free-looking session 2
         assert 'Virtuoso 2 (lab2) is busy: a queue works in this session' in chosen.said
         assert f'(process {queue.pid}, started ' in chosen.said         # the shell that keeps the lock is named
+    finally:
+        let_go(queue)
+
+
+def test_one_look_at_the_sessions_reads_the_descriptors_of_all_processes_once(tmp_path, monkeypatch):
+    """A look at a lock that /proc/locks does not name as stat() names the file - a free one anywhere, and any on btrfs
+    or an overlay over two file systems - reads what every process has open: ten readings, 0.7 s under the guard, for
+    one start in a container with 300 other processes (the second review of record 7.490). One look at the sessions -
+    each session's lock, its queue's, the cell's - shares one reading; a choice with a cell looks twice, before and
+    after Virtuoso is asked about the cell. Each lock is made here, and those free have no line in /proc/locks: a look
+    at each of them reads the descriptors."""
+    from gator_workbench import consistency
+    settings = connections(tmp_path)
+    holds(monkeypatch, {})
+    monkeypatch.setattr(consistency, '_lists_every_lock', lambda: False)        # as in a container
+    asked, read = [], consistency._locked_descriptors
+    monkeypatch.setattr(consistency, '_locked_descriptors', lambda only=None: asked.append(only) or read(only))
+    queue = shell_queue(paths.bridge_queue_lock(settings, 's2'))
+    for lock in (first_lock(), paths.bridge_queue_lock(), second_lock(settings), paths.bridge_cell_lock(*CELL)):
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        lock.touch()
+    try:
+        chosen = session_routing.choose('lab', cell=CELL, monitor=Monitor())
+        assert chosen.profile_id == 'lab' and 'a queue works in this session' in chosen.said, chosen.said
+        assert f'(process {queue.pid}, started ' in chosen.said
+        assert asked.count(None) == 2, asked
+        session_routing.finished(chosen)
+        del asked[:]
+        other = holder_of(first_lock())                                         # and a refusal ends the reading too
+        try:
+            with pytest.raises(session_routing.SessionsBusy):
+                session_routing.choose('lab', cell=CELL, monitor=Monitor())
+            assert asked.count(None) == 1, asked
+            assert getattr(consistency._READING, 'found', False) is False
+        finally:
+            let_go(other)
     finally:
         let_go(queue)
 

@@ -188,12 +188,34 @@ def test_a_busy_virtuoso_is_named_and_the_task_is_not_blamed(tmp_path, monkeypat
     assert consistency.lock_holder(lock) is None
 
 
+def test_check_now_reads_the_descriptors_once_for_its_looks_and_its_words(tmp_path, monkeypatch):
+    """Check now looks at the session's lock and the cell's before it reads Virtuoso, and its busy step looks at them
+    again for its words. A look at a free lock reads what every process has open (`consistency.lock_pids`): one
+    reading serves all the looks of one check (`one_reading`; the second review of record 7.490)."""
+    cfg = saved_ring(tmp_path)
+    session, cell = consistency.task_locks('lab', consistency.saved_task(cfg)[1])
+    for lock in (session, cell):
+        lock.parent.mkdir(parents=True, exist_ok=True)
+    session.touch()                                                             # made, and free
+    holder = holder_of(cell)                                                    # the cell is in use elsewhere
+    try:
+        asked, read = [], consistency._locked_descriptors
+        monkeypatch.setattr(consistency, '_locked_descriptors', lambda only=None: asked.append(only) or read(only))
+        monkeypatch.setattr(profile_preflight, 'preflight',
+                            lambda *a, **kw: pytest.fail('Virtuoso was read while it is busy'))
+        result = consistency.check(probe(tmp_path), 'lab', cfg)
+        assert [s['step'] for s in result['steps']] == ['editors', 'busy']
+        assert f'its lock ({cell}) is held by a process (process {holder.pid}, started ' in result['steps'][-1]['detail']
+        assert asked.count(None) == 1, asked
+    finally:
+        let_go(holder)
+
+
 def test_the_processes_that_hold_a_lock_are_listed_without_taking_it(tmp_path, monkeypatch):
     """Record 7.478: the connection gate asks whether anything holds a Virtuoso session's lock before it looks at the run
     list. The answer tells "nobody" ([]) from "cannot be said here" (None), which `lock_holder` gives as one None."""
     import fcntl
     import os
-    from pathlib import Path
     lock = tmp_path / 'session.lock'
     assert consistency.lock_pids(lock) == []                                    # never made: nobody can hold it
     lock.touch()
@@ -205,10 +227,12 @@ def test_the_processes_that_hold_a_lock_are_listed_without_taking_it(tmp_path, m
         fcntl.flock(stream, fcntl.LOCK_UN)                                      # asking took nothing: it is ours to let go
         assert consistency.lock_pids(lock) == []
     assert consistency.lock_pids(lock / 'below-a-file') is None                 # cannot be looked at
-    read_text = Path.read_text
-    monkeypatch.setattr(Path, 'read_text', lambda self, *args, **kwargs: (_ for _ in ()).throw(OSError('no /proc here'))
-                        if str(self) == '/proc/locks' else read_text(self, *args, **kwargs))
-    assert consistency.lock_pids(lock) is None and consistency.lock_holder(lock) is None      # not Linux
+
+    def no_proc(*arguments):                                                    # not Linux: no list of locks, and no
+        raise FileNotFoundError(2, os.strerror(2), '/proc')                     # processes whose descriptors show one
+    monkeypatch.setattr(consistency, '_lock_list', no_proc)
+    monkeypatch.setattr(consistency, '_locked_descriptors', no_proc)
+    assert consistency.lock_pids(lock) is None and consistency.lock_holder(lock) is None
 
 
 def test_the_check_route_replaces_check_against_virtuoso(tmp_path, monkeypatch):

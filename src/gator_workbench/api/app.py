@@ -135,10 +135,11 @@ class NoFramingMiddleware:
 def session_idle(profile_id) -> bool:
     """Whether it is certain that nothing works in the Virtuoso session that connection `profile_id` reaches: no
     process holds that session's lock, which every real run, corner check and task save holds for as long as it works
-    there (records 7.167, 7.311). One look at /proc/locks: the lock is not taken, and no run folder is read. False
-    whenever that cannot be said - a name that is not set up, a connection that is no Virtuoso connection with a bridge
-    settings file (an ngspice run takes no such lock), a machine without /proc/locks - and the caller looks at the runs
-    themselves."""
+    there (records 7.167, 7.311). One look at /proc/locks - and where that file does not list every lock (a container,
+    WSL) at the descriptors of this user's processes, record 7.490: the lock is not taken, and no run folder is read.
+    False whenever that cannot be said - a name that is not set up, a connection that is no Virtuoso connection with a
+    bridge settings file (an ngspice run takes no such lock), a machine without /proc/locks - and the caller looks at
+    the runs themselves."""
     try:
         settings = connection.load_profiles()['profiles'].get(profile_id)
         if (not isinstance(settings, dict) or connection.entry_kind(settings) not in connection.SESSION_KINDS

@@ -159,7 +159,7 @@ def test_the_real_connect_process_starts_nothing_without_a_profile(tmp_path):
     """REAL process (no fixture), no connection file: it must refuse before any SSH call."""
     result = BridgeConnector().connect('lab')
     assert not result['ok'] and result['action'] == 'failed'
-    assert result['reason_code'] in ('connection_file_missing', 'bridge_not_importable')
+    assert result['reason_code'] in ('connection_file_missing', 'bridge_not_importable', 'bridge_version_unverified')
 
 
 # ------------------------------------------------------------------------------- status sentence

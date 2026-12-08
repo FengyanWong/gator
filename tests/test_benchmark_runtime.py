@@ -1,6 +1,7 @@
 """Recorded seed parallelism must preserve budgets, weights and data partitions."""
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 
@@ -96,6 +97,13 @@ def test_streamed_statistics_keep_full_counts_and_early_best():
     assert actual['best_so_far'] == expected['best_so_far'][-1:]
 
 
+# A recording run records the code's version with git (analog_optimizer/recording/provenance.py), which raises where the
+# program is not installed: a copy of the repository downloaded as an archive needs none (record 7.490).
+NEEDS_GIT = pytest.mark.skipif(shutil.which('git') is None, reason='the git program is not installed: a recording run '
+                               'records the code version with it')
+
+
+@NEEDS_GIT
 def test_benchmark_cli_recording_and_parallel_budget(tmp_path):
     config = tmp_path/'recording.json'
     config.write_text(json.dumps(dict(min_free=0, temporary_reserve=0)))

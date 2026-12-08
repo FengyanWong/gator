@@ -9,6 +9,7 @@ import pytest
 
 from gator_workbench import model_library as ml, profiles, recipes
 from helpers import bridge_is_importable  # noqa: F401 - an imported fixture belongs to this module
+from helpers import plain_path
 
 # ---- Made-up model library and local shell harness
 TOP = '''// a made-up library in GPDK045's shape
@@ -111,7 +112,7 @@ endsection
 @pytest.fixture
 def library(tmp_path):
     """Write an invented model-library tree with MOS, capacitor, resistor and SOA sections."""
-    folder = tmp_path / 'lib'
+    folder = plain_path(tmp_path) / 'lib'
     folder.mkdir()
     for name, text in dict(top=TOP, dev_mos=MOS, dev_cap=CAP, dev_res=RES, soa=SOA).items():
         (folder / f'{name}.scs').write_text(text)

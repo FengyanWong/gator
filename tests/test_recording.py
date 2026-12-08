@@ -4,6 +4,7 @@ from dataclasses import replace
 import json
 from pathlib import Path
 import random
+import shutil
 import sqlite3
 
 import pytest
@@ -544,8 +545,18 @@ def test_cancellation_and_long_errors_are_recorded_without_cleanup(store, opamp,
     assert list((store.root / 'temporary').iterdir())
 
 
-def test_project_snapshot_captures_uncommitted_sources_without_pdk(tmp_path):
+# A recording run records the code's version with git (analog_optimizer/recording/provenance.py), which raises where the
+# program is not installed: a copy of the repository downloaded as an archive needs none (record 7.490).
+NEEDS_GIT = pytest.mark.skipif(shutil.which('git') is None, reason='the git program is not installed: a recording run '
+                               'records the code version with it')
+
+
+@NEEDS_GIT
+def test_project_snapshot_captures_uncommitted_sources_without_pdk(tmp_path, monkeypatch):
     from analog_optimizer.recording.provenance import project_snapshot, fingerprint
+    # A folder outside Git, also where pytest's temporary folder is inside a work tree, or the tests run from a Git hook
+    monkeypatch.setenv('GIT_CEILING_DIRECTORIES', str(tmp_path.parent))
+    monkeypatch.delenv('GIT_DIR', raising=False)
     source = tmp_path / 'project.py'
     source.write_text('x = 1.234567890123456\n')
     snapshot = project_snapshot(tmp_path, ['project.py'])

@@ -303,8 +303,9 @@ def test_real_probe_process_reports_the_true_state_of_this_environment(tmp_path)
     assert len(found) == 1 and result['overall'] == 'failed'
     if layer_states['bridge_package'] == 'ok':                      # bridge importable by this interpreter
         assert found == {'connection_profile': 'connection_file_missing'}
-    else:                                                           # the development host: bridge lives in another venv
-        assert found == {'bridge_package': 'bridge_not_importable'} and layer_states['connection_profile'] == 'not_checked'
+    else:           # not importable (the development host: the bridge is in another venv), or not the verified version
+        assert found in ({'bridge_package': 'bridge_not_importable'}, {'bridge_package': 'bridge_version_unverified'})
+        assert layer_states['connection_profile'] == 'not_checked'
     assert layer_states['tunnel'] == layer_states['daemon'] == 'not_checked'
     assert result['cost'] == dict(evaluations_charged=0, spectre_launches=0, note='Zero-cost observation; never a baseline.')
 

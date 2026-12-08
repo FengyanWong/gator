@@ -6,6 +6,13 @@ import pytest
 
 from gator_workbench import paths
 
+# A folder name beyond Latin-1, where file names can hold one: Python 3.10 under a legacy 8-bit locale (ISO-8859-1,
+# no UTF-8 mode) encodes file names in that locale and cannot (record 7.490).
+try:
+    NON_LATIN = [os.fsdecode(os.fsencode('μ-folder'))]
+except UnicodeEncodeError:
+    NON_LATIN = []
+
 
 def previous_browse(roots, path=None):
     """Return the original path-based directory listing as a comparison oracle."""
@@ -34,7 +41,7 @@ def allowed(tmp_path, monkeypatch):
 @pytest.mark.parametrize('count', [0, 5, 500, 503])
 def test_listing_keeps_first_500_sorted_visible_directories(allowed, count):
     root, roots = allowed
-    names = [f'folder-{i}' for i in range(count)] + ['B', 'b', 'μ-folder', 'a space']
+    names = [f'folder-{i}' for i in range(count)] + ['B', 'b', *NON_LATIN, 'a space']
     for name in reversed(names):
         (root / name).mkdir()
     for i in range(40):

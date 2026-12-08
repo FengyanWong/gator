@@ -10,14 +10,13 @@ from dataclasses import replace
 import fcntl
 import json
 from pathlib import Path
-import subprocess
-import sys
 
 import pytest
 
 from gator_workbench import cdf_write, consistency, corner_check, paths, profiles, tasks
 from gator_workbench.run_lock import RunLock
 from helpers import bridge_is_importable  # noqa: F401 - an imported fixture belongs to this module
+from helpers import holder_of
 from cdf_write_support import make, stage_rows
 from fakes_virtuoso import backend_of
 
@@ -39,16 +38,6 @@ def connections(tmp_path) -> Path:
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(json.dumps(dict(active='lab', profiles=dict(lab=one(None), second=one('s2'), again=one('other'), twin=one('twin')))))
     return settings
-
-
-def holder_of(lock):
-    """Another process that holds `lock` until it is killed."""
-    Path(lock).parent.mkdir(parents=True, exist_ok=True)
-    process = subprocess.Popen([sys.executable, '-c', 'import fcntl, sys, time\nf = open(sys.argv[1], "a+")\n'
-                                'fcntl.flock(f, fcntl.LOCK_EX)\nprint("held", flush=True)\ntime.sleep(60)', str(lock)],
-                               stdout=subprocess.PIPE, text=True)
-    assert process.stdout.readline() == 'held\n'
-    return process
 
 
 def test_a_session_is_told_by_where_its_daemon_listens_and_what_cannot_be_told_apart_is_the_first(tmp_path):

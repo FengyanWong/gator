@@ -109,6 +109,14 @@ answered 500 until a restart.
 The preload list also explicitly includes `pyarrow.compute`, used when selecting archived replay records
 (record 7.366), so this lazy import is covered by the same startup checks.
 
+**The system temporary folder needs a short path (record 7.490).** The preparation session of a real run and the
+optimizer's recording service each open a Unix socket in the system temporary folder (`TMPDIR`, else `/tmp`):
+`gator-preparation-<32 characters>.sock` and `gator-writer-<32 characters>.sock`. A socket's path holds 107 bytes, so
+the folder's path may have at most 51 characters for a real run and 56 for a recording run (tried: 51 and 56 work, 52
+and 57 do not). With a longer one the session does not start: `OSError: AF_UNIX path too long` in the process that
+would serve it, `EOFError` in the one that waits for it. `/tmp` is far below the limit; a per-job folder of a cluster
+may not be. Both sockets are made in the optimizer package (`native_preparation.py`, `recording/store.py`).
+
 UI development: `cd frontend && npm run dev` (Vite on 127.0.0.1:5173, proxying `/api`).
 
 Without the UI:
@@ -1523,9 +1531,28 @@ ask: an ngspice connection, a Virtuoso connection without a bridge settings file
 One thing differs: a run whose worker has started but does not hold the session lock yet is not yet a run that
 works on the connection. It has not contacted Virtuoso yet either.
 
-Where `stat()` names the lock file by another device than `/proc/locks` does - on btrfs, and on an overlay whose layers
-are on two file systems - the look takes the device of the file's mount (`consistency._lock_device`, record 7.490).
-Before, a held lock read as free there: on such an overlay 14 tests that hold one failed.
+The look is made in up to three steps, a dearer one only where the one before cannot say (`consistency._lock_look`,
+record 7.490):
+
+1. `/proc/locks`: the lines with the file's device and inode number give the process that TOOK each lock.
+2. Where `stat()` names the lock file by another device than `/proc/locks` does - on btrfs, and on an overlay whose
+   layers are on two file systems - the lines with the device of the file's mount count (`consistency._lock_device`).
+   `/proc/locks` names a file of another layer or subvolume with the same inode number alike: such a line counts
+   unless a lock seen on that other file explains it.
+3. Who KEEPS a lock, read from the descriptors of the processes this user may look at (`consistency._keepers`: the
+   `lock:` lines of `/proc/<pid>/fdinfo/<n>`). A lock belongs to an open file, whoever took it. This step is taken
+   where step 2 found lines, and where `/proc/locks` has no line for the file but does not list every lock: only the
+   `/proc/locks` of the INITIAL pid namespace does. In a pid namespace of its own - a container, and by Microsoft's
+   description a WSL 2 distribution - the kernel leaves out a lock whose taker it cannot number there: one that has
+   ended, and one outside the namespace (`readlink /proc/self/ns/pid` says `pid:[4026531836]` in the initial namespace
+   only). The step costs about 4 microseconds a descriptor: 45 ms for 10,900 descriptors of 300 processes on a loaded
+   machine, 1 to 2 ms on this one as it stands.
+
+Before record 7.490 a held lock read as free in all three cases: on such an overlay 14 tests that hold a lock failed,
+and a shell queue's lock was never seen ("A queue keeps its session", below). What the look still does not see: a lock
+kept only by another user's processes or by processes outside the pid namespace, where `/proc/locks` leaves its line
+out. What it cannot tell apart counts as held, and the answer says so: on btrfs or such an overlay, a holder whose
+descriptors cannot be read may hold another file with the same inode number.
 
 ### Connecting from the panel (added 2026-09-20, user request)
 
@@ -2920,7 +2947,7 @@ the nonce cache raised like the first, and for a queue the copy of the queue scr
 **Whichever session is free** (2026-10-15, record 7.351; user: "send it to whichever is free"). Since record 7.345 a
 connection's sessions sit under one name (`session_group`); what the page starts there goes to one of them
 (`session_routing.choose`, called by `start_run` and by the Check now and Save task routes):
-- **Free** = nobody holds the session's lock (`consistency.lock_holder`, read from `/proc/locks` without taking it), no
+- **Free** = nobody holds the session's lock (`consistency.lock_holder`, read from `/proc` without taking it), no
   queue holds its queue lock, and no run this backend started a moment ago is still on its way to taking it: a choice
   reserves its session until the run's worker holds the lock or has ended, or the start is refused (at most 10 minutes
   for the start's own checks, then 5 for the worker; a reservation is let go only by its own choice).
@@ -2929,8 +2956,12 @@ connection's sessions sit under one name (`session_group`); what the page starts
 - **A queue keeps its session** (`paths.bridge_queue_lock`, `<session folder>/queue.lock`): between two runs of a queue
   the session lock is free for a moment, and work from the page sent there would make the queue's next run fail. A
   queue holds its session's queue lock for its whole life (a shell queue: `exec 9>>"$QUEUE_LOCK"; flock -n 9`).
-  `/proc/locks` names the process that took a lock, here flock(1), which ends at once: until record 7.490 the look took
-  such a lock for a free one, and work from the page went into the queue's session. A holder that has ended now counts.
+  That line takes the lock in flock(1), which ends at once and leaves the lock to the shell. `/proc/locks` then names
+  a process that has ended, and in a pid namespace of its own (a container, WSL) it has no line for the lock at all:
+  until record 7.490 the look read such a lock as free, and work from the page went into the queue's session. The look
+  now reads who keeps a lock from the processes' descriptors (§ Connection profiles, "The look is made in up to three
+  steps"), and the refusal names the queue's shell: "a queue works in this session, between two of its runs now: a
+  process (process 4711, started 18:49: bash queue.sh ...)".
   Round 2's queue of 2026-10-14 is older than this lock and holds none: until it ends, page work on `lab`/`asz` can
   still meet it.
 - **Virtuoso's own lock.** A cell one Virtuoso holds open for editing cannot be written through another (record 7.311;
@@ -4164,8 +4195,9 @@ one on a cell: every real run, Corner check and check takes the run adapter's se
 "Adapter state"; a second Virtuoso session has its own, and every cell has one - record 7.311). When one of them is
 taken, the check reads nothing from Virtuoso and says so in one step, "Another real run is using Virtuoso": who holds
 the lock (a run started from a workbench page, from a command line, a Corner check, or another check; its process
-number, start time and command line, read from `/proc/locks` without taking the lock; one that has ended and left the
-lock to a descriptor it passed on, as a shell queue's flock(1) does, by its number only, record 7.490) and that nothing
+number, start time and command line, read from `/proc` without taking the lock. The process named is one that keeps
+the lock, which need not be the one that took it: for a shell queue it is the shell, not the flock(1) that has ended.
+A holder that cannot be looked at - another user's - is said to be one, record 7.490) and that nothing
 in the task needs changing - check again when that run has ended. A Start, Baseline simulation or Resume is refused with
 the same words. Before 7.207 this read "The run adapter could not use the working copy ... BlockingIOError" with the
 advice for a changed copy (press Save task), which was wrong: a run started from a command line or another session is
@@ -4721,6 +4753,44 @@ The whole batch took 198 s, instead of about 9 minutes one check after another.
 Connection tests use fake bridge clients and a fake probe process. No test opens an agent CLI or contacts a real
 Virtuoso: the legacy backend CLI launcher is tested with fake CLIs and fake terminals (`test_wb_agent_cli.py`, which also runs a
 start script for real with a fake CLI), and the suite runs with `GATOR_AGENT_CLI_LAUNCH=off`.
+
+The tests take nothing from the machine that runs them beyond the README's install (record 7.490):
+
+- **Folders.** As `tests/conftest.py` is imported, whichever tests are named, every test process (each worker of a
+  parallel run too) points the settings folder and the run adapter's state folder at a folder of its own, also where
+  `GATOR_WORKBENCH_SETTINGS_DIR` or `GATOR_BRIDGE_STATE_DIR` is exported in the shell. An exported folder may be the
+  real one: before, the module-scoped fixtures of three test files wrote its `settings.json`. The folder is removed
+  when the process ends. Each test under `tests/workbench` then gets folders of its own, as before, from the fixtures
+  of `tests/workbench/conftest.py`.
+- **A test without those fixtures is refused.** pytest 9.1 drops every fixture of `tests/workbench/conftest.py` for the
+  tests of a later argument when a whole file of `tests/` is named between two arguments under `tests/workbench`
+  (`pytest tests/workbench/a.py tests/b.py tests/workbench/c.py`). Such a test would run without folders of its own
+  and without the guard against a real agent call: it ends as an error that says so and how to name the files (those
+  of `tests/` first or last).
+- **Switches.** The session removes the product's other switches from its environment (`CLEARED_SWITCHES` in
+  `tests/conftest.py`), and sets `GATOR_AGENT_CLI_LAUNCH=off` and the MOCK stand-in's registry whatever the shell
+  exports; a test of a switch sets it itself. `test_wb_isolation.py` reads the product's source and fails when a text
+  in it names a `GATOR_*` variable that the session neither sets nor removes. A name the code would build from parts,
+  or a variable of another prefix, is not seen by that test.
+- **Disk.** A run that a test starts has no free-space limit (`min_free_bytes=0` in `helpers.make_config`). The limit
+  has a test of its own in `test_wb_engine.py`: with less free space on its output file system than
+  `output.min_free_bytes` (1 GiB unless the configuration says otherwise) a run dispatches nothing and ends failed, with
+  the stop reason `insufficient_storage` ("not enough disk space" in the page).
+- **Paths and names.** A path of the temporary folder is quoted wherever a test writes it into a shell line, and a file
+  name beyond Latin-1 is used only where the locale can hold one.
+- **What a machine may lack.** A test that needs it is skipped and says why: the `git` program (the optimizer's
+  recording runs call it), `flock`, ngspice, gawk or mawk, BoTorch, a bridge checkout, recorded evidence; a temporary
+  folder under a plain path (`helpers.plain_path`: a model library is read only at a path of letters, digits and
+  `_ . / + -`); a temporary folder from which programs can run (`helpers.runnable`: on a file system mounted noexec
+  the tests that write a stand-in program and run it are skipped). `--basetemp=<folder>` gives pytest another
+  temporary folder.
+- **Process numbers and mounts.** The suite passes in a pid namespace of its own (a container, WSL), where
+  `/proc/locks` leaves out a lock whose taker has ended: two tests of a shell queue's lock failed there until the look
+  read the processes' descriptors. `test_wb_lock_look.py` makes such a namespace itself, and an overlay whose layers
+  are two file systems, with `unshare` and a user namespace (`helpers.in_namespace`): the look is shown on the real
+  thing, and where a namespace cannot be made (no `unshare`, user namespaces switched off, a container that hides
+  parts of `/proc`) those two tests are skipped and say why. A process a test starts to hold a lock ends with its
+  input (`helpers.holder_of`, `helpers.shell_queue`): none is left when pytest itself is killed.
 
 The header shows blocking issues as a red button, "N blocking issues": a press lists every one of
 them in full (level, where, message), including those that belong to no editor tab; the list

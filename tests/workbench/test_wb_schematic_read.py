@@ -5,6 +5,7 @@ bridge package in a child process (the suite's own process must keep the bridge 
 bridge's with exactly the list changes, and on the same answer from Virtuoso it returns what the bridge's read_schematic
 returns, its refusals included."""
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -15,8 +16,11 @@ import pytest
 from gator_workbench import cdf_write, schematic_read
 
 SRC = Path(__file__).resolve().parents[2] / 'src'
-BRIDGE_SITE = (Path.home() / 'virtuoso-bridge-lite' / '.venv' / 'lib' / f'python{sys.version_info[0]}.{sys.version_info[1]}'
-               / 'site-packages')
+# os.path.expanduser, not Path.home(): with no HOME and no passwd entry Path.home() raises, here at import, and that
+# stops the collection of everything given to pytest with this file. expanduser then leaves '~', which names no folder,
+# and the test below is skipped (record 7.490).
+BRIDGE_SITE = (Path(os.path.expanduser('~')) / 'virtuoso-bridge-lite' / '.venv' / 'lib'
+               / f'python{sys.version_info[0]}.{sys.version_info[1]}' / 'site-packages')
 
 
 class Reader:

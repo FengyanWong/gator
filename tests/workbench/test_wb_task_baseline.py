@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from gator_workbench import profiles, runs, tasks
 from gator_workbench.api import task_baseline
 from gator_workbench.storage.atomic import read_json
-from helpers import make_config, probe, wait_for, workbench_app
+from helpers import baselines_without_space_limit, make_config, probe, wait_for, workbench_app
 
 
 def test_fixed_configuration_uses_saved_task_and_one_launch(tmp_path, monkeypatch):
@@ -27,6 +27,7 @@ def test_fixed_configuration_uses_saved_task_and_one_launch(tmp_path, monkeypatc
 
 def test_creation_starts_baseline_once_and_specs_only_update_does_not(tmp_path, monkeypatch):
     """The actual API/worker on a synthetic fixture: fixed initial evaluation, no calibration or training."""
+    baselines_without_space_limit(monkeypatch)
     config = make_config(tmp_path)
     monkeypatch.setattr(tasks, 'starter_config', lambda key: config.model_dump(mode='json'))
     monkeypatch.setattr(task_baseline, '_directory', lambda key: tmp_path)
@@ -73,11 +74,12 @@ def test_ngspice_without_specs_checks_measurement_presence_only(tmp_path, monkey
     assert saved['targets'] == []                         # no optimization spec written into the task
 
 
-def test_new_ngspice_task_automatically_simulates_its_saved_start(tmp_path):
+def test_new_ngspice_task_automatically_simulates_its_saved_start(tmp_path, monkeypatch):
     from fakes_connection import NGSPICE, EXAMPLE, ngspice_probe, write_profiles
     from gator_workbench.storage.dataset import DatasetReader
     if not NGSPICE:
         pytest.skip('ngspice is not installed')
+    baselines_without_space_limit(monkeypatch)
     write_profiles(sim=dict(kind='ngspice_local', ngspice_bin=NGSPICE))
     client = TestClient(workbench_app(tmp_path, monitor=ngspice_probe(tmp_path), auto_check_on_start=True))
     response = client.post('/api/ngspice/task/save', json=dict(name='new_ota', text=EXAMPLE.read_text(),

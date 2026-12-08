@@ -84,8 +84,16 @@ backend, export `GATOR_WORKBENCH_URL` AND add it to `WSLENV` (`WSLENV=GATOR_WORK
 that the Windows-side browser never receives it and the check silently uses 8765).
 
 Tests must never touch real settings: `GATOR_WORKBENCH_SETTINGS_DIR` redirects
-`configs/local/workbench/` (the test suite sets it; it also reaches worker/probe subprocesses).
-A scratch script that prepares a run must set it too - `tests/workbench/helpers.py` does so when
+`configs/local/workbench/` and `GATOR_BRIDGE_STATE_DIR` the run adapter's state folder
+(`~/.local/state/gator/bridge-state`). The test suite sets both to folders of its own as `tests/conftest.py` is
+imported, also when the shell exports them (record 7.490), and they reach worker/probe subprocesses.
+`tests/conftest.py` removes the product's other `GATOR_*` switches from the tests' environment: name a new one there
+(`CLEARED_SWITCHES`) or `tests/workbench/test_wb_isolation.py` fails. A test that makes a stand-in program uses
+`helpers.runnable`, and one that starts a run uses `helpers.make_config` (no free-space limit).
+When one pytest command names files of both `tests/` and `tests/workbench`, name those of `tests/` first or last:
+pytest 9.1 drops the workbench fixtures for a `tests/workbench` argument that follows a whole file of `tests/` named
+after another `tests/workbench` argument, and those tests are refused with an error that says so (record 7.490).
+A scratch script that prepares a run must set both too - `tests/workbench/helpers.py` does so when
 imported, but a script using `gator_workbench` directly writes the user's live settings otherwise.
 `/mnt/d` is a 9p mount: a `stat` right after an atomic rename can transiently fail; use
 `gator_workbench.storage.atomic` for writes.
@@ -100,7 +108,10 @@ in `frontend/package.json`, the extras in `pyproject.toml` or `constraints.txt` 
 commit. Its second test step runs the tests that failed once more, one at a time, because a few tests failed by timing
 on a busy machine (records 7.196 and 7.437; records 7.487 and 7.488 removed the five known causes, and the step stays
 for the next one); it keeps `--dist loadgroup`, without which `--last-failed` does not find a grouped test again and
-passes without running it. Pushing a changed workflow file needs a token with the `workflow` scope (`gh auth status`).
+passes without running it. A step before the tests lets an ordinary user make namespaces
+(`kernel.apparmor_restrict_unprivileged_userns=0`): without it the two tests of `test_wb_lock_look.py` that make a
+process namespace and an overlay of their own are skipped there (record 7.490). Pushing a changed workflow file needs
+a token with the `workflow` scope (`gh auth status`).
 `CITATION.cff` says how to cite GATOR: keep it and the README's "Citing and licence" saying the same. The version in
 `pyproject.toml` stays 0.1.0 as long as `src/analog_optimizer/__init__.py` says 0.1.0: that file is under the source
 digest.

@@ -1,13 +1,18 @@
 # GitHub runs this on its own machines at every push and every pull request, and once a week (tests-weekly.yml starts
 # it then). It is the README's "Install and run", steps 2 to 4, on a fresh checkout: install, build the browser page,
-# run the tests. Change the two together. Not among the README's steps: ngspice, the page's unit tests and the second
-# test step, each explained below.
+# run the tests. Change the two together. Not among the README's steps: ngspice, the namespaces, the page's unit tests
+# and the second test step, each explained below.
 #
 # Why each choice:
 # - ubuntu-24.04, not ubuntu-latest: the tests were tried with this release's ngspice (version 42), and a later
 #   release brings another one.
 # - Python 3.10 and constraints.txt: the versions the saved models need (README, "Install and run").
 # - ngspice from apt: with it the five tests that run the real ngspice program run too; without it they are skipped.
+# - Namespaces: two tests make a process namespace and an overlay of their own, to show on the real thing that the
+#   look at a Virtuoso session's lock sees a held lock there (tests/workbench/test_wb_lock_look.py, record 7.490).
+#   They do so as an ordinary user, in a user namespace, which Ubuntu 24.04 refuses by default (AppArmor), and are
+#   skipped where it is refused. The step switches that refusal off on this machine, which lives for one run. If it
+#   cannot, the run shows a warning and goes on without the two tests.
 # - No simulator licence, PDK, saved model or recorded run data is used or needed: the tests that read recorded
 #   evidence skip themselves, as they do on any fresh clone.
 # - The page's unit tests: Node.js runs the two test files by itself, in under a second. It reads the page's
@@ -68,6 +73,12 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends ngspice
           ngspice --version
+
+      - name: Let the tests make namespaces of their own
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          unshare --user --map-root-user --pid --fork --mount-proc true \
+            || echo "::warning::No namespace can be made here: the two tests that need one are skipped."
 
       - name: Install PyTorch from its CPU index, then GATOR
         run: |

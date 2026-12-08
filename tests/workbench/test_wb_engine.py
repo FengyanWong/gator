@@ -138,6 +138,17 @@ def test_launch_limit_is_a_hard_cap(tmp_path):
     assert s['totals']['spectre_launches'] == 7 and s['totals']['candidate_evaluations_charged'] == 7
 
 
+def test_too_little_free_space_stops_a_run_before_its_first_evaluation(tmp_path):
+    """Output settings' "min_free_bytes", 1 GiB by default. The other tests' runs ask for none (helpers.make_config), so
+    that a small or nearly full temporary disk does not end every one of them here; this run asks for more than any
+    disk has."""
+    layout, state = execute(make_config(tmp_path, output=dict(min_free_bytes=2**62)), tmp_path)
+    s = summary(layout)
+    assert state == 'failed' and s['stop_reason'] == 'insufficient_storage' and by_seq(layout) == []
+    assert s['error'].endswith(f'bytes free on the output filesystem (minimum {2**62})')
+    assert s['totals']['candidate_evaluations_charged'] == 0 and s['totals']['spectre_launches'] == 0
+
+
 def test_consecutive_failures_stop_safely_with_data_saved(tmp_path):
     # 'nan' = the simulator ran but every measurement is unusable: a failure, yet NOT an infrastructure failure
     config = make_config(tmp_path, run=dict(max_evaluations=40, max_consecutive_failures=3))
@@ -363,29 +374,38 @@ def test_resume_refuses_a_changed_task_and_a_running_run(tmp_path):
 @dataclass
 class CancelHeldFactory(ScriptedEnvFactory):
     """Lane 1's first step (its second simulation, after its reset) does not end on its own: it waits until the engine
-    has read the cancel (the run's stop/condition file exists) AND has recorded an evaluation as cancelled (a cancelled
-    condition receipt in events.jsonl). The stop file alone would not do: the engine writes it before it looks at the
-    jobs, so a job released by it could still end first. No delay decides anything (review round 5, E2: with timed
+    has read the cancel (the run's stop/condition file exists) AND has recorded THAT evaluation as cancelled (a
+    cancelled condition receipt in events.jsonl for an evaluation the dispatch journal gave to lane 1). The stop file
+    alone would not do: the engine writes it before it looks at the jobs, so a job released by it could still end
+    first. Nor would any cancelled receipt (record 7.490): the engine looks at lane 0 first, and lane 0's cancelled
+    evaluation - forced while it ran, or stopped before its launch - released lane 1, whose job could then end before
+    the engine looked at it and was recorded as a completed one (seen once in a whole regression under load; with the
+    engine held 0.5 s after lane 0's commit, 4 runs of 8). No delay decides anything (review round 5, E2: with timed
     jobs, 2 of 56 parallel copies had both jobs end before the cancel was read - status.json is written at most once a
     second)."""
     stop_file: str = ''
     events: str = ''
+    dispatches: str = ''
     deadline: float = 60.0                     # only if the engine never records the cancel; the test then fails
 
+    def own_cancel(self, lane) -> bool:
+        """Whether the engine has recorded an evaluation of `lane` as cancelled."""
+        own = {row['evaluation_id'] for row in read_jsonl(self.dispatches) if str(row.get('worker_id')) == str(lane)}
+        return any(e.get('event') == 'condition_receipt' and e.get('status') == 'cancelled'
+                   and e.get('evaluation_id') in own for e in read_jsonl(self.events))
+
     def __call__(self, lane):
-        """Hold the selected lane's second simulation until cancellation is observed or the deadline expires."""
+        """Hold the selected lane's second simulation until its cancellation is observed or the deadline expires."""
         env = super().__call__(lane)
         if str(lane) == '1':
             simulate, calls = env.backend.run_simulation, []
 
             def held(request):
-                """Delay the second simulation until the stop file and cancellation receipt are visible."""
+                """Delay the second simulation until the stop file and this lane's cancellation receipt are visible."""
                 calls.append(request)
                 if len(calls) == 2:
                     end = time.time() + self.deadline
-                    while time.time() < end and not (Path(self.stop_file).exists() and any(
-                            e.get('event') == 'condition_receipt' and e.get('status') == 'cancelled'
-                            for e in read_jsonl(self.events))):
+                    while time.time() < end and not (Path(self.stop_file).exists() and self.own_cancel(lane)):
                         time.sleep(0.01)
                 return simulate(request)
             env.backend.run_simulation = held
@@ -404,7 +424,8 @@ def test_forced_cancel_records_unfinished_evaluations_as_charged(tmp_path):
                                              effective.run.advanced.episode_length, {}, {},
                                              effective.run.advanced.episode_terminates_on_success,
                                              stop_file=str(layout.control / 'stop-condition-jobs.json'),
-                                             events=str(layout.logs / 'events.jsonl'))
+                                             events=str(layout.logs / 'events.jsonl'),
+                                             dispatches=str(layout.data / '_journal' / 'dispatch.jsonl'))
     assert engine.run() == 'cancelled'
     s = summary(layout)
     evaluations = by_seq(layout)
@@ -413,7 +434,8 @@ def test_forced_cancel_records_unfinished_evaluations_as_charged(tmp_path):
     cancelled = [e for e in evaluations if e['status'] == 'cancelled']
     # Lane 1's held step is cancelled while it runs: its remote state is unknown. Lane 0's candidate, when it saw the stop
     # file between its dispatch and its launch before the engine looked at that lane, was stopped before its launch
-    # (record 7.135): cancelled too, in its own words. Seen once under a full regression's load (record 7.488).
+    # (record 7.135): cancelled too, in its own words. Seen once under a full regression's load (record 7.488). Lane 0's
+    # job may as well have ended (recorded as it ended) or be cancelled while it runs, like lane 1's.
     assert '1' in {e['worker_id'] for e in cancelled if 'unknown' in e['diagnostics']}
     assert all(not e['valid'] and ('unknown' in e['diagnostics'] or 'stopped before nominal evaluation' in e['diagnostics'])
                for e in cancelled)

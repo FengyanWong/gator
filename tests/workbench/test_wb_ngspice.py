@@ -6,7 +6,6 @@ machine on the example deck (skipped when there is none). No Virtuoso, no networ
 from pathlib import Path
 import hashlib
 import subprocess
-import tempfile
 
 import pytest
 from fastapi.testclient import TestClient
@@ -346,7 +345,7 @@ def test_large_synthetic_deck_hashes_in_bounded_reads_and_tampering_is_refused(t
         backend.close()
 
 
-def test_the_link_validates_the_connection_settings_and_the_remote_command_is_fixed():
+def test_the_link_validates_the_connection_settings_and_the_remote_command_is_fixed(tmp_path):
     assert NgspiceLink.from_settings(dict(kind='ngspice_local')).max_concurrency >= 1
     far = NgspiceLink.from_settings(dict(kind='ngspice_ssh', ssh_host='simhost', ngspice_bin='/opt/ngspice/bin/ngspice'))
     assert far.remote and far.max_concurrency == ngspice_backend.SSH_CONCURRENCY and far.label == 'ngspice over SSH'
@@ -359,7 +358,7 @@ def test_the_link_validates_the_connection_settings_and_the_remote_command_is_fi
     graph = sized_graph(DECK, {'r1': ('r', 500.0, 4000.0)})
     backend = NgspiceBackend(DECK, graph, far, runner=runner)
     backend.connect()
-    artifact = backend.generate_netlist(Path(tempfile.mkdtemp(prefix='gator-ngspice-link-')))
+    artifact = backend.generate_netlist(tmp_path)
     result = backend.run_simulation(SimulationRequest(artifact, artifact.path.parent, ('vout_v',), 5.0, backend.read_parameters(), condition=backend.condition))
     assert result.status == SimulationStatus.TRANSPORT_ERROR and result.reason_code == 'ssh_failed'
     assert 'simhost' not in result.error_summary and '<ssh host>' in result.error_summary   # the destination never leaves
@@ -458,7 +457,8 @@ def prepared_config(tmp_path, task_key, *, profile='sim', evaluations=3):
     raw = dict(starter, run=dict(max_evaluations=evaluations, seed=3, connection_profile_id=profile, concurrency=1,
                                  network=dict(encoder_type='graph_transformer', hidden_dim=16, heads=2, layers=1),
                                  advanced=dict(batch_size=2, warmup_transitions=2, episode_length=2)),
-               output=dict(output_root=str(tmp_path), experiment_name='ng', flush_every_evaluations=1, checkpoint_every_evaluations=None))
+               output=dict(output_root=str(tmp_path), experiment_name='ng', flush_every_evaluations=1,
+                           checkpoint_every_evaluations=None, min_free_bytes=0))    # as helpers.make_config: 7.490
     raw['parameters'] = [r for r in raw['parameters'] if r['optimized']]
     return schema.WorkbenchConfig.model_validate(raw)
 
@@ -593,7 +593,7 @@ def test_the_corner_check_says_it_has_no_ngspice_profile():
 
 # ------------------------------------------------------------------------------- REAL: the installed ngspice
 @pytest.mark.skipif(not NGSPICE, reason='ngspice is not installed on this machine')
-def test_REAL_the_installed_ngspice_solves_the_trial_deck_and_the_example():
+def test_REAL_the_installed_ngspice_solves_the_trial_deck_and_the_example(tmp_path):
     from gator_workbench import ngspice_link
     layers = ngspice_link.run_layers(ngspice_link.RealRunner(), dict(kind='ngspice_local'), scope='full')
     assert [(l['layer'], l['state']) for l in layers] == [(n, s) for n, s in zip(NGSPICE_LAYERS, ('ok', 'not_applicable', 'ok', 'ok'))]
@@ -601,7 +601,7 @@ def test_REAL_the_installed_ngspice_solves_the_trial_deck_and_the_example():
     backend = NgspiceBackend(EXAMPLE.read_text(), graph, NgspiceLink('ngspice_local', NGSPICE), units={'gain_db': 'dB'},
                              include_root=str(EXAMPLE.parent), source=str(EXAMPLE))
     backend.connect()
-    work = Path(tempfile.mkdtemp(prefix='gator-ngspice-real-'))
+    work = tmp_path
     results = []
     for width in (4e-6, 6e-6):
         backend.set_parameters({('xota/m1', 'w'): width})

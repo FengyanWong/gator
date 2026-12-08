@@ -1,7 +1,10 @@
 """Shared local fixtures and safeguards that load synthetic graphs without simulator or network calls."""
 
+import atexit
 import os
 from pathlib import Path
+import shutil
+import tempfile
 
 import pytest
 
@@ -14,10 +17,43 @@ FIXTURES = ROOT / "tests" / "fixtures" / "synthetic"
 # The workbench has no MOCK task since 2026-09-30 (record 7.128). The tests register their stand-in - the OTA5 netlist
 # on the toy backend that was synthetic:gpdk045_ota5 - before anything imports gator_workbench.tasks; the run workers
 # and lanes a test starts inherit the variable.
-os.environ.setdefault("GATOR_WORKBENCH_SYNTHETIC_FIXTURES", str(ROOT / "tests" / "workbench" / "fixtures" / "synthetic_fixtures.json"))
+os.environ["GATOR_WORKBENCH_SYNTHETIC_FIXTURES"] = str(ROOT / "tests" / "workbench" / "fixtures"
+                                                         / "synthetic_fixtures.json")
 # Legacy CLI integration routes can open Claude Code or Codex in a terminal window (agent_cli.py): never from a test.
 # With the variable off a launch is a dry run that says what it would have opened and writes nothing.
 os.environ["GATOR_AGENT_CLI_LAUNCH"] = "off"
+# The product's other switches, as a user may have exported them for the server in the shell that runs the tests: each
+# changes what a test expects (GATOR_INFO_OUTPUTS=keep failed three tests, record 7.490). The test processes, and the
+# run workers, lanes and probes they start, run with the defaults; a test of a switch sets it itself (monkeypatch).
+# tests/workbench/test_wb_isolation.py fails when the product reads a variable that is neither named here nor set by
+# the test session (above and below).
+CLEARED_SWITCHES = ("GATOR_INFO_OUTPUTS", "GATOR_MODEL_LIBRARY", "GATOR_LOCAL_SCRATCH", "GATOR_NETLIST_BUILD",
+                    "GATOR_WORKBENCH_ALLOWED_ROOTS", "GATOR_WORKBENCH_DEFAULT_OUTPUT_ROOT", "GATOR_AGENT_RUNTIME",
+                    "GATOR_AGENT_ASSET_ROOT")
+for _switch in CLEARED_SWITCHES:
+    os.environ.pop(_switch, None)
+# The two folders the workbench keeps on this machine are folders of this test process's own, whatever is collected and
+# whatever the shell exports (record 7.490): its settings (configs/local/workbench) and the run adapter's state
+# (~/.local/state/gator/bridge-state: session and cell locks, journals). Decided at import, because a module-scoped
+# fixture runs before any per-test redirect:
+# - a folder exported in the shell may be the user's real one, and the module-scoped fixtures of test_wb_run_list,
+#   test_wb_aggregates and test_wb_graph_view wrote its settings.json (output_root, last_run);
+# - a folder inherited from the pytest-xdist controller would be one folder for every worker, whose module-scoped
+#   fixtures then wrote settings.json at once: 'Published file is not visible/complete' (review of 2026-09-23).
+# Child processes (run workers, connection probes) inherit both. The folder is removed when the process ends normally;
+# a killed process leaves it (one was left in /tmp by every run and every xdist worker: review round 5, E5, 810 of
+# them). Each test under tests/workbench then gets folders of its own (the fixtures of tests/workbench/conftest.py).
+_settings_base = tempfile.mkdtemp(prefix="gator-wb-test-settings-")
+os.environ["GATOR_WORKBENCH_SETTINGS_DIR"] = _settings_base
+os.environ["GATOR_BRIDGE_STATE_DIR"] = str(Path(_settings_base) / "_bridge_state")
+
+
+def _remove_own_settings(path=_settings_base, pid=os.getpid()):
+    if os.getpid() == pid:                                      # never from a forked child that inherited the hook
+        shutil.rmtree(path, ignore_errors=True)
+
+
+atexit.register(_remove_own_settings)
 
 
 @pytest.fixture(autouse=True, scope="session")

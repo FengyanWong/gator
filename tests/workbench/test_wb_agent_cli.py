@@ -4,6 +4,7 @@ terminals only: no window is ever opened (tests/conftest.py also turns real laun
 import json
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 
@@ -11,15 +12,14 @@ from fastapi.testclient import TestClient
 import pytest
 
 from gator_workbench import agent_cli
-from helpers import workbench_app
+from helpers import runnable, workbench_app
 
 
 def executable(path, text='#!/bin/sh\nexit 0\n'):
     """Create an executable fixture script at the requested path."""
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text)
-    path.chmod(0o755)
-    return path
+    return runnable(path)
 
 
 @pytest.fixture
@@ -160,7 +160,8 @@ def test_a_launch_opens_the_window_on_its_own_and_hands_it_nothing_of_the_backen
     (argv, options), = started
     assert argv[-1] == str(tmp_path / 'state' / 'claude.sh') and '--title' in argv
     text = (tmp_path / 'state' / 'claude.sh').read_text()
-    assert text.splitlines()[-3] == str(tmp_path / 'bin' / 'claude')       # the CLI alone: no flag, no prompt, no model
+    # the CLI alone: no flag, no prompt, no model (quoted for the shell where its path needs it: a space, an @)
+    assert text.splitlines()[-3] == shlex.quote(str(tmp_path / 'bin' / 'claude'))
     assert '--dangerously' not in text and 'permission' not in text.split('\n', 2)[2]
     assert options['start_new_session'] is True and options['stdin'] == subprocess.DEVNULL and options['stdout'] == subprocess.DEVNULL
     child = options['env']
@@ -190,7 +191,8 @@ def test_the_tests_switch_makes_a_launch_a_dry_run_that_writes_nothing(tmp_path,
         raise AssertionError('a window was opened')
     answer = agent_cli.open_cli('claude', env=dict(launch_env(tmp_path), GATOR_AGENT_CLI_LAUNCH='off'), script_dir=tmp_path / 'state', run=never)
     assert answer['opened'] is False and answer['dry_run'] is True and answer['argv'][0].endswith('wt.exe')
-    assert answer['script_text'].splitlines()[-3] == str(tmp_path / 'bin' / 'claude') and not (tmp_path / 'state').exists()
+    assert answer['script_text'].splitlines()[-3] == shlex.quote(str(tmp_path / 'bin' / 'claude'))
+    assert not (tmp_path / 'state').exists()
     assert os.environ['GATOR_AGENT_CLI_LAUNCH'] == 'off'                   # the whole suite runs with it (conftest.py)
 
 
@@ -201,7 +203,7 @@ def test_a_launch_that_cannot_happen_says_why_and_what_to_type(tmp_path, home):
     executable(tmp_path / 'bin' / 'claude')
     with pytest.raises(agent_cli.LaunchError, match='No terminal window') as nowhere:
         agent_cli.open_cli('claude', env=env(tmp_path), script_dir=tmp_path / 'state', run=None)
-    assert nowhere.value.command.endswith(str(tmp_path / 'bin' / 'claude'))
+    assert nowhere.value.command.endswith(shlex.quote(str(tmp_path / 'bin' / 'claude')))
 
     def broken(*args, **kwargs):
         raise FileNotFoundError(2, 'No such file')

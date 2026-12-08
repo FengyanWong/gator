@@ -5,6 +5,7 @@ import json
 import multiprocessing
 from pathlib import Path
 import random
+import shutil
 import sys
 import time
 
@@ -183,6 +184,13 @@ def test_cleanup_errors_preserve_original_exception(tmp_path, monkeypatch):
 
 
 # ---- Checkpoint recovery and cumulative run counts
+# A recording run records the code's version with git (analog_optimizer/recording/provenance.py), which raises where the
+# program is not installed: a copy of the repository downloaded as an archive needs none (record 7.490).
+NEEDS_GIT = pytest.mark.skipif(shutil.which('git') is None, reason='the git program is not installed: a recording run '
+                               'records the code version with it')
+
+
+@NEEDS_GIT
 def test_parallel_cli_resumes_periodic_checkpoint_twice_with_cumulative_counts(opamp, tmp_path, monkeypatch):
     monkeypatch.syspath_prepend(str(ROOT / 'examples'))
     entry = importlib.import_module('train_opamp_sac_parallel')
@@ -280,6 +288,7 @@ def test_environment_report_failure_still_restores_and_closes(opamp, tmp_path, m
 
 
 # ---- Synthetic CLI checkpoint continuation
+@NEEDS_GIT
 def test_synthetic_cli_resumes_periodic_counters(tmp_path):
     import subprocess
     from analog_optimizer.recording.reader import RunReader

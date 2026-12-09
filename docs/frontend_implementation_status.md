@@ -40,7 +40,8 @@ each entry added, known slips) and the commit table are in [`record-history.md`]
 | [`7.439-7.459.md`](workbench-log/7.439-7.459.md) | entries 7.439–7.459 |
 | [`7.460-7.478.md`](workbench-log/7.460-7.478.md) | entries 7.460–7.478 |
 | [`7.479-7.485.md`](workbench-log/7.479-7.485.md) | entries 7.479–7.485 |
-| [`7.486-and-later.md`](workbench-log/7.486-and-later.md) | entries 7.486 onwards: the OPEN file |
+| [`7.486-7.489.md`](workbench-log/7.486-7.489.md) | entries 7.486–7.489 |
+| [`7.490-and-later.md`](workbench-log/7.490-and-later.md) | entries 7.490 onwards: the OPEN file |
 | [`self-improving-frontend.md`](workbench-log/self-improving-frontend.md) | the branch self-improving-frontend: its own records SIF-1 onwards (not 7.N), merged into workbench 2026-10-22 and 2026-10-24 |
 | [`record-history.md`](workbench-log/record-history.md) | the record's history and the commit table |
 
@@ -58,13 +59,15 @@ each entry added, known slips) and the commit table are in [`record-history.md`]
 
 `7.479-and-later.md` is also a pointer: entries 7.479–7.485 were archived before the framing headers (7.486), at 59.1 kB on this branch; main's 7.484 joined them at the merge (7.489).
 
+`7.486-and-later.md` is also a pointer: entries 7.486–7.489 were archived unchanged at 25.6 kB before the session-lock look (7.490), whose entry would have passed the mark.
+
 **Adding an entry:** append `### 7.N <title> (<date>, <session>, <request>)` at the end of the open file, with the next
 free number (look at the table below AND at that file: sessions work in parallel), and add a one-line row at the end of
 the table below: `| 7.N | <short title, at most about 110 characters> |`. A commit gets its row at the end of the commit
 table in `record-history.md`.
 
-**Rolling the open file over:** when the open file passes entry 7.505 or 60 kB, whichever comes first, move its entries
-unchanged into `docs/workbench-log/7.486-7.<last>.md`, start `7.<last + 1>-and-later.md` as the new open file, leave
+**Rolling the open file over:** when the open file passes entry 7.509 or 60 kB, whichever comes first, move its entries
+unchanged into `docs/workbench-log/7.490-7.<last>.md`, start `7.<last + 1>-and-later.md` as the new open file, leave
 the old name as a pointer (like the earlier pointers), change the file table above, and then update `CLAUDE.md` and
 `functionality-reference.md`, which name the open file. (`7.119-and-later.md` was rolled over at entry 7.265 and 669 kB,
 2026-10-07, record 7.268 - eleven times the mark; do it in time. `7.266-and-later.md` was rolled over at entry 7.278
@@ -567,3 +570,4 @@ Newest last. Each entry's heading in the log also gives its date, its session an
 | 7.487 | The pause timing test made deterministic: one lane for one cancelled candidate, both lanes held for two; the engine was right |
 | 7.488 | The four other timing tests: fixed deadlines made bounds for a hang, the four-simulator overlap made certain; a sixth timing test fixed |
 | 7.489 | Main's 7.484 and this branch's records merged: the branch's 7.484-7.487 renumbered 7.485-7.488 |
+| 7.490 | A held session lock seen where `stat()` and `/proc/locks` name other devices, and in a container; the tests take no folder, switch or program from the machine |

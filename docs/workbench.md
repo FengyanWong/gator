@@ -4847,7 +4847,8 @@ The tests take nothing from the machine that runs them beyond the README's insta
   `unshare` and a user namespace (`helpers.in_namespace`): the look is shown on the real thing, and where a namespace
   cannot be made (no `unshare`, user namespaces switched off, a container that hides parts of `/proc`) those seven tests
   are skipped and say why. A process a test starts to hold a lock ends with its input (`helpers.holder_of`,
-  `helpers.shell_queue`): none is left when pytest itself is killed.
+  `helpers.shell_queue`), and the lanes and runs of the lane tests end when the test lets go or after two minutes at
+  most: none is left for long when pytest itself is killed.
 - **What is true of the machine is asked of the machine.** The two tests that run the real probe and connect
   processes expect the reason that holds here for virtuoso-bridge, missing or of another version than the verified
   one, found without the product (`fakes_connection.bridge_reason_here`): accepting either on every machine let a

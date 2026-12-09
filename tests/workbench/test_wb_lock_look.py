@@ -663,8 +663,9 @@ def test_a_lane_taken_over_by_process_1_is_named_itself(tmp_path, monkeypatch):
             program, lock = tmp_path / name, tmp_path / f'{Path(shell).name}-{name}.lock'
             program.write_text(RUN_THEN_KILLED)
             # "; true": the look is not the last command, which bash runs in its own place - process 1 would be the
-            # look then, not the shell
-            line = (f'{python} {shlex.quote(str(program))} {words} {shlex.quote(str(lock))}; '
+            # look then, not the shell. The program's name stays out of the quotes: where the temporary folder's path
+            # must be quoted (a space, an "@"), a closing quote stood between "gator-workbench" and "run"
+            line = (f'{python} {shlex.quote(str(tmp_path))}/{name} {words} {shlex.quote(str(lock))}; '
                     f'{python} {shlex.quote(str(tmp_path / "ask.py"))} {shlex.quote(str(lock))}; true')
             answer, outside = looked_at_from_outside(lambda: look(lock), lock,
                                                      f"import os\nos.execv({shell!r}, ['sh', '-c', {line!r}])")
@@ -807,8 +808,9 @@ FIRST_THREADS_END = """
 import ctypes, fcntl, os, sys, threading, time
 
 
-def work(path):                                  # until the test lets go; the process ends with it
-    while os.path.exists(path + '.working'):
+def work(path):                                  # until the test lets go, two minutes at most; the process ends with it
+    deadline = time.monotonic() + 120
+    while os.path.exists(path + '.working') and time.monotonic() < deadline:
         time.sleep(0.05)
     os._exit(0)
 

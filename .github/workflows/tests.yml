@@ -8,11 +8,11 @@
 #   release brings another one.
 # - Python 3.10 and constraints.txt: the versions the saved models need (README, "Install and run").
 # - ngspice from apt: with it the five tests that run the real ngspice program run too; without it they are skipped.
-# - Namespaces: five tests make a process namespace (four) or an overlay (one) of their own, to show on the real
+# - Namespaces: seven tests make a process namespace (six) or an overlay (one) of their own, to show on the real
 #   thing that the look at a Virtuoso session's lock sees a held lock there (tests/workbench/test_wb_lock_look.py,
 #   record 7.490). They do so as an ordinary user, in a user namespace, which Ubuntu 24.04 refuses by default
 #   (AppArmor), and are skipped where it is refused. The step switches that refusal off on this machine, which lives
-#   for one run. If it cannot, the run shows a warning and goes on without the five tests.
+#   for one run. If it cannot, the run shows a warning and goes on without the seven tests.
 # - No simulator licence, PDK, saved model or recorded run data is used or needed: the tests that read recorded
 #   evidence skip themselves, as they do on any fresh clone.
 # - The page's unit tests: Node.js runs the two test files by itself, in under a second. It reads the page's
@@ -78,7 +78,7 @@ jobs:
         run: |
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
           unshare --user --map-root-user --pid --fork --mount-proc true \
-            || echo "::warning::No namespace can be made here: the five tests that need one are skipped."
+            || echo "::warning::No namespace can be made here: the seven tests that need one are skipped."
 
       - name: Install PyTorch from its CPU index, then GATOR
         run: |

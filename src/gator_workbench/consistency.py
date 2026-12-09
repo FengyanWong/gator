@@ -131,6 +131,11 @@ SAME_NUMBER = (' - or the lock is on another file with the same inode number on 
 TAKER_ONLY = ' - it took the lock, and what it has open cannot be read: it may have left the lock to another process'
 LANE_TOOK = (' - its lane, process {}, took the lock, and what that lane has open cannot be read: it may have left the '
              'lock to another process')
+# What `lock_holder` names a lane by where the process that started it - its run, or a lane of that run - has ended:
+# whoever took the lane over has nothing to do with the lock. Which of the two ended cannot be told (the fifth review of
+# record 7.490: a lane of a lane whose middle lane was killed was "a lane of a run that is no longer there" while its
+# run worked on).
+ORPHAN = 'a lane whose run, or the lane that started it, is no longer there'
 # The kinds of line, in /proc/locks and in a descriptor's fdinfo, that refuse no taker of a lock: what a file server
 # puts on a file it has handed to a client. Every other kind counts - FLOCK, and POSIX and OFDLCK alike: a flock on a
 # Windows drive is listed as POSIX (record 7.478), and what kind a file system makes of a flock cannot be asked.
@@ -212,6 +217,63 @@ def _proc_stat(pid, part='stat') -> list:
     third review of record 7.490)."""
     from pathlib import Path
     return Path(f'/proc/{pid}/{part}').read_bytes().decode(errors='replace').rsplit(')', 1)[1].split()
+
+
+def _first_of_its_namespace(pid) -> bool:
+    """Whether process `pid` is process 1 of its pid namespace: 1 here, or a process whose NSpid line - its number in
+    each pid namespace from this one down to its own (Linux 4.1) - ends in 1. Seen from outside a container, the
+    container's process 1 has another number, and it takes over the lanes of a killed run all the same (the fifth review
+    of record 7.490)."""
+    if pid == 1:
+        return True
+    try:
+        line = next((line for line in _proc_bytes(f'/proc/{pid}/status').splitlines() if line.startswith(b'NSpid:')),
+                    b'')
+    except OSError:
+        return False
+    return line.split()[-1:] == [b'1']
+
+
+def _pipes(pid):
+    """The pipes process `pid` has open above its standard three descriptors ("pipe:[123]"), or None where they cannot
+    be read: another user's process, an undumpable one, one that has ended. A process whose first thread has ended while
+    another works on lists them under that thread alone. multiprocessing keeps pipes between a lane and the process that
+    started it - the run's resource tracker's, and the two each lane is started with - and a process that took the lane
+    over has none of them (the fifth review of record 7.490: three such pipes, and none with process 1 once the run was
+    killed); stdin, stdout and stderr, which a container's processes may all share, are left out."""
+    import os
+    base = f'/proc/{pid}'
+    try:
+        try:
+            names = os.listdir(f'{base}/fd')
+        except PermissionError:                                # another user's - or this user's, its first thread ended
+            if os.stat(base).st_uid != os.geteuid():
+                return None
+            names = None
+        if not names:
+            for thread in os.listdir(f'/proc/{pid}/task'):
+                if thread != str(pid):
+                    try:
+                        listed = os.listdir(f'/proc/{pid}/task/{thread}/fd')
+                    except OSError:
+                        continue
+                    base, names = f'/proc/{pid}/task/{thread}', listed
+                    if names:
+                        break
+    except OSError:
+        return None                                            # it has ended
+    if names is None:
+        return None                                            # no list of its could be read: an undumpable process
+    found = set()
+    for name in names:
+        if name not in ('0', '1', '2'):
+            try:
+                link = os.readlink(f'{base}/fd/{name}')
+            except OSError:
+                continue                                       # closed meanwhile
+            if link.startswith('pipe:'):
+                found.add(link)
+    return found
 
 
 def _locked_descriptors(only=None) -> list:
@@ -481,8 +543,8 @@ def lock_holder(path) -> str | None:
     it cannot be said here.
     The process named is one seen to keep the lock (`_keepers`) or, where none is seen, the living taker whose
     descriptors cannot be read - with the words that it may have passed the lock on; for a lane of a run
-    (multiprocessing), the run that started it, and a lane whose run has ended itself. It need not be the one
-    /proc/locks names: that file gives the process that TOOK a flock, and a shell queue's
+    (multiprocessing), the run that started it, and a lane whose run has ended itself, with the words `ORPHAN`. It
+    need not be the one /proc/locks names: that file gives the process that TOOK a flock, and a shell queue's
     `exec 9>>"$QUEUE_LOCK"; flock -n 9` takes it in flock(1), which ends at once and leaves the lock to the shell
     (tried 2026-12-01: "a queue works in this session" was not said, and the page's work went into the queue's
     session). A lock that nobody who can be looked at keeps is held all the same, and the answer says so."""
@@ -492,6 +554,24 @@ def lock_holder(path) -> str | None:
     process_file = lambda pid, part: Path(f'/proc/{pid}/{part}')
     command_of = lambda pid, part='cmdline': [a for a in process_file(pid, part).read_bytes().decode(
         errors='replace').split('\0') if a]
+
+    def argv_of(pid) -> list:
+        """Its command line - from one of its threads where its first thread has ended, which leaves its own empty (the
+        fifth review of record 7.490: a living run was then taken for one that is no longer there)."""
+        argv = command_of(pid)
+        if not argv:
+            for thread in os.listdir(f'/proc/{pid}/task'):
+                try:
+                    argv = command_of(pid, f'task/{thread}/cmdline')
+                except OSError:
+                    continue
+                if argv:
+                    break
+        return argv
+    # A lane: what multiprocessing starts its processes with, "-c 'from multiprocessing.spawn import spawn_main; ...'
+    # --multiprocessing-fork" - not a command line that holds the word elsewhere, in a folder's name or a task's
+    # (record 7.490: a run in a folder of that name was taken for a lane, and the process that started it named).
+    lane = lambda argv: '--multiprocessing-fork' in argv or any(a.startswith('from multiprocessing.') for a in argv)
     pids, same_number, keepers, stat, names, number = _look(path)
     if not pids:
         return None
@@ -530,36 +610,35 @@ def lock_holder(path) -> str | None:
         return unseen
     orphan = False
     try:
-        argv = command_of(pid)
+        argv = argv_of(pid)
         for _ in range(3):                                         # a lane of a run: name the process that started it
-            if not any('multiprocessing' in a for a in argv):
+            if not lane(argv):
                 break
             parent = int(_proc_stat(pid)[1])
             try:
-                above = command_of(parent) if parent > 0 else []
+                above = argv_of(parent) if parent > 0 else []
             except OSError:
                 above = []
             # ... while that is a program of the same kind: a lane whose run was killed belongs to whoever took it
-            # over - process 1, a session manager - which has nothing to do with the lock. Process 1 is the run where
-            # it is a Python program whose command line names one: a container whose command is the run (the third
-            # review of record 7.490). A shell that runs the run - a container's command "sh -c '... run ...; ...'"
-            # - takes its lanes over when it is killed, and names the run all the same (the fourth review).
-            python = bool(above) and Path(above[0]).name.startswith('python')
+            # over - process 1, a session manager - which has nothing to do with the lock. Process 1 of a pid
+            # namespace, also one seen from outside it (`_first_of_its_namespace`), is the lane's run where it keeps
+            # a pipe of the lane's (`_pipes`): a container whose command is the run (the third review of record
+            # 7.490). A shell that runs the run - a container's command "sh -c '... run ...; ...'" -, and a Python
+            # process 1 that names a run, take over the lanes of a run that was killed (the fourth and fifth reviews).
+            # Where what either has open cannot be read, process 1 is the run where it is a Python program whose
+            # command line names one (python* first, or second after an emulator or a loader).
+            python = any(Path(a).name.startswith('python') for a in above[:2])
             names_a_run = any(marker in ' '.join(above) for marker, _ in _HOLDERS)
-            if not (above and (python and names_a_run if parent == 1 else
-                               names_a_run or python or any('multiprocessing' in a for a in above))):
+            if _first_of_its_namespace(parent):
+                mine, its = _pipes(pid), _pipes(parent)
+                takes = python and names_a_run if mine is None or its is None else bool(mine & its)
+            else:
+                takes = names_a_run or python or lane(above)
+            if not (above and takes):
                 orphan = True
                 break
             pid, argv = parent, above
         fields = _proc_stat(pid)
-        if not argv and fields[0] == 'Z':                          # its first thread has ended: a thread says the same
-            for thread in os.listdir(f'/proc/{pid}/task'):
-                try:
-                    argv = command_of(pid, f'task/{thread}/cmdline')
-                except OSError:
-                    continue
-                if argv:
-                    break
     except (OSError, ValueError, IndexError):
         return unseen
     try:
@@ -571,7 +650,7 @@ def lock_holder(path) -> str | None:
     if taker is not None:
         doubt = (TAKER_ONLY if pid == taker else LANE_TOOK.format(taker)) + doubt
     command = ' '.join([Path(argv[0]).name, *argv[1:]]) if argv else '?'
-    kind = 'a lane of a run that is no longer there' if orphan else next(
+    kind = ORPHAN if orphan else next(
         (label for marker, label in _HOLDERS if marker in command), 'a process')
     return redact(f'{kind} (process {pid}, started {started}: {command}', 300) + f'){doubt}'
 

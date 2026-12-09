@@ -21,6 +21,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import shutil
 import socket
 import subprocess
 import sys
@@ -507,7 +508,12 @@ deadline = time.monotonic() + 10
 while parent() == run.pid:                        # process 1 of this namespace, this program, takes the lane over
     assert time.monotonic() < deadline
     time.sleep(0.02)
+also = open(lock)                                 # a file it has open as the lane has is no tie, as a pipe is
 answer = dict(me=os.getpid(), lane=lane, parent=parent(), holder=consistency.lock_holder(lock))
+Path(lock + '.asked').touch()                     # it has looked: the test may look from outside meanwhile
+while not os.path.exists(lock + '.looked'):
+    assert time.monotonic() < deadline + 120
+    time.sleep(0.02)
 working.unlink()
 os.waitpid(lane, 0)                               # the lane ends, and its new parent collects it
 answer['after'] = consistency.lock_pids(lock)
@@ -541,11 +547,11 @@ def test_a_lane_whose_run_was_killed_is_named_itself(tmp_path, monkeypatch):
         run.wait()
         wait_until(lambda: parent() != run.pid)                        # somebody took the lane over
         holder = consistency.lock_holder(lock)
-        assert holder.startswith(f'a lane of a run that is no longer there (process {lane}, started '), holder
+        assert holder.startswith(f'{consistency.ORPHAN} (process {lane}, started '), holder
         assert 'multiprocessing' in holder
         with unreadable(monkeypatch, lane):                            # ... and the lane named took the lock itself
             holder = consistency.lock_holder(lock)
-            assert holder.startswith(f'a lane of a run that is no longer there (process {lane}, started '), holder
+            assert holder.startswith(f'{consistency.ORPHAN} (process {lane}, started '), holder
             assert consistency.TAKER_ONLY in holder, holder
     finally:
         working.unlink()                                               # the lane ends
@@ -569,7 +575,7 @@ def lane(path):
 
 if __name__ == '__main__':                       # the run: it starts a lane, and is killed once the lane has the lock
     import multiprocessing
-    lock = sys.argv[1]
+    lock = sys.argv[-1]                          # last, after the words that stand in for the run's command line
     open(lock + '.working', 'w').close()
     process = multiprocessing.get_context('spawn').Process(target=lane, args=(lock,))
     process.start()
@@ -587,36 +593,86 @@ if __name__ == '__main__':                       # the run: it starts a lane, an
 """
 
 ASK = """
-import json, os, sys
+import json, os, sys, time
 from gator_workbench import consistency
 lock = sys.argv[1]
-answer = dict(holder=consistency.lock_holder(lock))
+answer = dict(holder=consistency.lock_holder(lock), exe=os.path.realpath('/proc/1/exe'),
+              one=[a for a in open('/proc/1/cmdline', 'rb').read().decode().split('\\0') if a])
+open(lock + '.asked', 'w').close()               # it has looked: the test looks from outside meanwhile
+deadline = time.monotonic() + 120
+while not os.path.exists(lock + '.looked'):
+    assert time.monotonic() < deadline
+    time.sleep(0.02)
 os.unlink(lock + '.working')
 print(json.dumps(answer))
 """
 
 
-def test_a_lane_taken_over_by_process_1_is_named_itself(tmp_path):
+def looked_at_from_outside(look, lock, script, *arguments):
+    """`in_namespace('pid', script, *arguments)`, and `look()` asked by this process - outside that namespace, where
+    its process 1 has another number - while the script waits: the script makes `<lock>.asked` once it has looked
+    itself, and goes on once `<lock>.looked` is there. (What the script printed, what `look()` said.)"""
+    asked, looked = Path(f'{lock}.asked'), Path(f'{lock}.looked')
+    said, failed = [], []
+
+    def inside():
+        try:
+            said.append(in_namespace('pid', script, *arguments))
+        except BaseException as error:                                 # a skip as well: raised below
+            failed.append(error)
+    thread = threading.Thread(target=inside)
+    thread.start()
+    try:
+        wait_until(lambda: asked.exists() or not thread.is_alive(), 120)
+        outside = look() if asked.exists() else None
+    finally:
+        looked.touch()
+        thread.join()
+    if failed:
+        raise failed[0]
+    return said[0], outside
+
+
+def test_a_lane_taken_over_by_process_1_is_named_itself(tmp_path, monkeypatch):
     """In a container, process 1 may be the workbench itself - a Python program, as a run is -, or a shell that runs
     the run (a container's command in shell form, "sh -c '... run ...; ...'"). A lane whose run was killed belongs to
-    process 1 then, and process 1 is not the run that holds the lock: the lane is named itself. The shell's command
-    line names the run, and the shell was taken for it until the fourth review of record 7.490."""
-    program = tmp_path / 'a_run.py'
+    process 1 then, and process 1 is not the run that holds the lock: the lane is named itself, also by a look from
+    outside the container, where process 1 has another number. The shell's command line names the run: the shell was
+    taken for it until the fourth review of record 7.490, and from outside until the fifth, which also found that the
+    test's shell named no run with the console script, and that bash - /bin/sh on some systems - made the look
+    process 1."""
+    def look(lock):                                # from outside; and as another user's processes are seen
+        lane = consistency.lock_pids(lock)[0]
+        seen = dict(lane=lane, holder=consistency.lock_holder(lock))
+        with unreadable(monkeypatch, lane, int(consistency._proc_stat(lane)[1])):
+            seen['unreadable'] = consistency.lock_holder(lock)
+        return seen
+    program, lock = tmp_path / 'a_run.py', tmp_path / 'session.lock'
     program.write_text(LANE)
-    answer = in_namespace('pid', ORPHAN_LANE, tmp_path / 'session.lock', program)
+    answer, outside = looked_at_from_outside(lambda: look(lock), lock, ORPHAN_LANE, lock, program)
     assert answer['me'] == 1 and answer['parent'] == 1, answer
-    assert answer['holder'].startswith(
-        f"a lane of a run that is no longer there (process {answer['lane']}, started "), answer['holder']
+    assert answer['holder'].startswith(f"{consistency.ORPHAN} (process {answer['lane']}, started "), answer['holder']
     assert answer['after'] == []
+    for holder in (outside['holder'], outside['unreadable']):
+        assert holder.startswith(f"{consistency.ORPHAN} (process {outside['lane']}, started "), (holder, outside)
     (tmp_path / 'ask.py').write_text(ASK)
     python = shlex.quote(sys.executable)
-    for name, words in (('a_run.py', '-m gator_workbench.cli run --task demo'), ('gator-workbench', 'run --task demo')):
-        program, lock = tmp_path / name, tmp_path / f'{name}.lock'
-        program.write_text(RUN_THEN_KILLED)
-        line = (f'{python} {shlex.quote(str(program))} {shlex.quote(str(lock))} {words}; '
-                f'{python} {shlex.quote(str(tmp_path / "ask.py"))} {shlex.quote(str(lock))}')
-        answer = in_namespace('pid', f"import os\nos.execv('/bin/sh', ['sh', '-c', {line!r}])")
-        assert answer['holder'].startswith('a lane of a run that is no longer there (process '), (name, answer)
+    for shell in dict.fromkeys(os.path.realpath(shell) for shell in ('/bin/sh', shutil.which('bash') or '/bin/sh')):
+        for name, words in (('a_run.py', '-m gator_workbench.cli run --task demo'),
+                            ('gator-workbench', 'run --task demo')):
+            program, lock = tmp_path / name, tmp_path / f'{Path(shell).name}-{name}.lock'
+            program.write_text(RUN_THEN_KILLED)
+            # "; true": the look is not the last command, which bash runs in its own place - process 1 would be the
+            # look then, not the shell
+            line = (f'{python} {shlex.quote(str(program))} {words} {shlex.quote(str(lock))}; '
+                    f'{python} {shlex.quote(str(tmp_path / "ask.py"))} {shlex.quote(str(lock))}; true')
+            answer, outside = looked_at_from_outside(lambda: look(lock), lock,
+                                                     f"import os\nos.execv({shell!r}, ['sh', '-c', {line!r}])")
+            assert answer['exe'] == shell and answer['one'][:2] == ['sh', '-c'], (shell, name, answer)
+            assert any(marker in answer['one'][2] for marker, _ in consistency._HOLDERS), (shell, name, answer)
+            assert answer['holder'].startswith(f'{consistency.ORPHAN} (process '), (shell, name, answer)
+            for holder in (outside['holder'], outside['unreadable']):
+                assert holder.startswith(f"{consistency.ORPHAN} (process {outside['lane']}, "), (shell, name, outside)
 
 
 A_RUN_AS_PROCESS_1 = """
@@ -643,6 +699,10 @@ if __name__ == '__main__':                       # the run, process 1 of its nam
         assert time.monotonic() < deadline
         time.sleep(0.05)
     answer = dict(me=os.getpid(), lane=process.pid, holder=consistency.lock_holder(lock))
+    open(lock + '.asked', 'w').close()           # it has looked: the test looks from outside meanwhile
+    while not os.path.exists(lock + '.looked'):
+        assert time.monotonic() < deadline + 60
+        time.sleep(0.02)
     os.unlink(lock + '.working')
     process.join()
     answer['after'] = consistency.lock_pids(lock)
@@ -650,22 +710,237 @@ if __name__ == '__main__':                       # the run, process 1 of its nam
 """
 
 
-def test_a_lane_of_a_run_that_is_process_1_names_the_run(tmp_path):
+def test_a_lane_of_a_run_that_is_process_1_names_the_run(tmp_path, monkeypatch):
     """A container whose command is the run - "gator-workbench run ..." as the README has it, or "python -m
     gator_workbench.cli run ..." - without an init makes the run process 1. The look took process 1 for whoever takes
     over a lane whose run has ended, and named the working run's lane "a lane of a run that is no longer there" (the
-    third review of record 7.490). Process 1 is the run where its command line says so; the console script's said so to
-    nothing until the fourth review, and a run started with it was "a process". (The words after the program stand in
-    for the run's command line.)"""
+    third review of record 7.490). Process 1 is the lane's run where it keeps a pipe of the lane's, also seen from
+    outside, where it has another number; where what the two have open cannot be read, where its command line names a
+    run and a Python program - first, or second after an emulator or the loader, which this Python is started through
+    here as qemu-user starts an amd64 image's on an arm64 machine ("/usr/bin/qemu-x86_64 /usr/local/bin/python3 ...",
+    the fifth review). (The words after the program stand in for the run's command line.)"""
     program = tmp_path / 'a_run.py'
     program.write_text(A_RUN_AS_PROCESS_1)
-    for command in (('-m', 'gator_workbench.cli', 'run'), ('/usr/local/bin/gator-workbench', 'run')):
-        answer = in_namespace('pid', 'import os, sys\nos.execv(sys.executable, [sys.executable, *sys.argv[1:]])',
-                              program, tmp_path / 'session.lock', *command, '--task', 'demo')
-        assert answer['me'] == 1 and answer['lane'] != 1, (command, answer)
+    loader = next((line.split()[-1] for line in Path('/proc/self/maps').read_text().splitlines()
+                   if re.search(r'/ld-(linux|musl)[^/]*\.so[.0-9]*$', line)), None)
+    forms = [((), ('-m', 'gator_workbench.cli', 'run')), ((), ('/usr/local/bin/gator-workbench', 'run'))]
+    forms += [((loader,), ('-m', 'gator_workbench.cli', 'run'))] if loader else []        # none for a static Python
+    for number, (first, command) in enumerate(forms):
+        lock = tmp_path / f'session-{number}.lock'
+
+        def look():
+            lane = consistency.lock_pids(lock)[0]
+            run = int(consistency._proc_stat(lane)[1])
+            seen = dict(lane=lane, run=run, holder=consistency.lock_holder(lock))
+            with unreadable(monkeypatch, lane, run):
+                seen['unreadable'] = consistency.lock_holder(lock)
+            with unreadable(monkeypatch, run, same_user=True):                 # undumpable: no list of it is read
+                seen['undumpable'] = consistency.lock_holder(lock)
+            return seen
+        answer, outside = looked_at_from_outside(look, lock, 'import os, sys\nos.execv(sys.argv[1], sys.argv[1:])',
+                                                 *first, sys.executable, program, lock, *command, '--task', 'demo')
+        assert answer['me'] == 1 and answer['lane'] != 1, (first, command, answer)
         holder = answer['holder']
-        assert holder.startswith('a run started from a command line (process 1, started '), (command, holder)
+        assert holder.startswith('a run started from a command line (process 1, started '), (first, command, holder)
         assert answer['after'] == [], command
+        run = outside['run']
+        assert outside['holder'].startswith(f'a run started from a command line (process {run}, started '), (
+            first, command, outside)
+        assert outside['unreadable'].startswith(f'a run started from a command line (process {run}, started '), (
+            first, command, outside)
+        assert consistency.LANE_TOOK.format(outside['lane']) in outside['unreadable'], (first, command, outside)
+        assert outside['undumpable'].startswith(f'a run started from a command line (process {run}, started '), (
+            first, command, outside)
+
+
+A_RUN_TAKES_A_LANE_OVER = """
+import fcntl, json, os, subprocess, sys, time
+
+
+def lane(path):
+    stream = open(path, 'a+')                    # the run's lane takes the session lock
+    fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    deadline = time.monotonic() + 120
+    while os.path.exists(path + '.working') and time.monotonic() < deadline:
+        time.sleep(0.05)
+
+
+if __name__ == '__main__':                       # process 1, a run: its lane holds one lock
+    import multiprocessing
+    from gator_workbench import consistency
+    mine, other, theirs = sys.argv[1:4]
+    open(mine + '.working', 'w').close()
+    process = multiprocessing.get_context('spawn').Process(target=lane, args=(mine,))
+    process.start()
+    # A second run, started in the same container ("docker exec"): its lane takes the other lock, and it is killed
+    subprocess.run([sys.executable, other, '-m', 'gator_workbench.cli', 'run', theirs])
+    deadline = time.monotonic() + 60
+    while not (consistency.lock_pids(mine) and consistency.lock_pids(theirs)):
+        assert time.monotonic() < deadline
+        time.sleep(0.05)
+    taken = consistency.lock_pids(theirs)[0]
+    answer = dict(me=os.getpid(), lane=process.pid, taken=taken, parent=int(consistency._proc_stat(taken)[1]),
+                  mine=consistency.lock_holder(mine), theirs=consistency.lock_holder(theirs))
+    os.unlink(mine + '.working')
+    os.unlink(theirs + '.working')
+    process.join()
+    print(json.dumps(answer))
+"""
+
+
+def test_a_run_that_is_process_1_is_not_named_for_a_lane_it_took_over(tmp_path):
+    """Process 1 of a container may be a run, and a second run started in it ("docker exec") that is killed leaves its
+    lane to process 1: that lane is named itself, and process 1 is named for its own lane alone. A Python process 1
+    whose command line names a run was taken for the run of every lane it took over until the fifth review of record
+    7.490."""
+    program, other = tmp_path / 'a_run.py', tmp_path / 'another_run.py'
+    program.write_text(A_RUN_TAKES_A_LANE_OVER)
+    other.write_text(RUN_THEN_KILLED)
+    answer = in_namespace('pid', 'import os, sys\nos.execv(sys.executable, [sys.executable, *sys.argv[1:]])', program,
+                          tmp_path / 'session.lock', other, tmp_path / 'other.lock', '-m', 'gator_workbench.cli', 'run')
+    assert answer['me'] == 1 and answer['parent'] == 1 and answer['taken'] != answer['lane'], answer
+    assert answer['mine'].startswith('a run started from a command line (process 1, started '), answer
+    assert answer['theirs'].startswith(f"{consistency.ORPHAN} (process {answer['taken']}, started "), answer
+
+
+FIRST_THREADS_END = """
+import ctypes, fcntl, os, sys, threading, time
+
+
+def work(path):                                  # until the test lets go; the process ends with it
+    while os.path.exists(path + '.working'):
+        time.sleep(0.05)
+    os._exit(0)
+
+
+def lane(path, ends):
+    stream = open(path, 'a+')                    # the run's lane takes the session lock
+    fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    if ends:
+        threading.Thread(target=work, args=(path,)).start()
+        ctypes.CDLL(None).pthread_exit(None)     # its first thread ends; it works on in the other one
+    work(path)
+
+
+if __name__ == '__main__':                       # the run: it starts a lane, and waits
+    import multiprocessing
+    lock, ends = sys.argv[1:3]
+    process = multiprocessing.get_context('spawn').Process(target=lane, args=(lock, 'lane' in ends))
+    process.start()
+    print('lane', process.pid, flush=True)
+    if 'run' in ends:
+        threading.Thread(target=work, args=(lock,)).start()
+        ctypes.CDLL(None).pthread_exit(None)     # its first thread ends; it waits in the other one
+    process.join()
+"""
+
+
+def test_a_run_or_lane_whose_first_thread_has_ended_is_named_right(tmp_path):
+    """/proc/<pid>/cmdline is empty once a process's first thread has ended while another works on: a working run was
+    then taken for one that is no longer there, and a lane was named in its run's place (the fifth review of record
+    7.490). The command line is read from a thread, and so is what the process has open."""
+    program = tmp_path / 'a_run.py'
+    program.write_text(FIRST_THREADS_END)
+    for ends in ('run', 'lane', 'run and lane'):
+        lock = tmp_path / f'{ends.replace(" ", "-")}.lock'
+        working = Path(f'{lock}.working')
+        working.touch()
+        run = subprocess.Popen([sys.executable, str(program), str(lock), ends, '-m', 'gator_workbench.cli', 'run'],
+                               stdout=subprocess.PIPE, text=True)
+        try:
+            lane = int(run.stdout.readline().split()[1])
+            ended = [pid for pid, which in ((run.pid, 'run'), (lane, 'lane')) if which in ends]
+            wait_until(lambda: consistency.lock_pids(lock) == [lane] and all(
+                consistency._proc_stat(pid)[0] == 'Z' for pid in ended) or run.poll() is not None)
+            if run.poll() is not None:
+                pytest.skip('a process cannot end its first thread alone here (pthread_exit ended all of it)')
+            assert all(Path(f'/proc/{pid}/cmdline').read_bytes() == b'' for pid in ended), ends    # the premise
+            holder = consistency.lock_holder(lock)
+            assert holder.startswith(f'a run started from a command line (process {run.pid}, started '), (ends, holder)
+            assert consistency._pipes(lane) & consistency._pipes(run.pid), ends
+        finally:
+            working.unlink()
+            run.wait(timeout=30)
+            run.stdout.close()
+
+
+LANES = """
+import fcntl, os, sys, time
+import multiprocessing
+
+
+def inner(path):
+    stream = open(path, 'a+')                    # a lane of a lane takes the session lock
+    fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    print('held', os.getpid(), flush=True)
+    deadline = time.monotonic() + 120
+    while os.path.exists(path + '.working') and time.monotonic() < deadline:
+        time.sleep(0.05)
+
+
+def middle(path):                                # a lane that starts a lane of its own, and waits for it
+    process = multiprocessing.get_context('spawn').Process(target=inner, args=(path,))
+    process.start()
+    print('middle', os.getpid(), flush=True)
+    process.join()
+
+
+if __name__ == '__main__':                       # the run
+    process = multiprocessing.get_context('spawn').Process(target=middle, args=(sys.argv[1],))
+    process.start()
+    process.join()
+"""
+
+MIDDLE_LANE_KILLED = r'''
+import json, os, signal, subprocess, sys, time
+from pathlib import Path
+from gator_workbench import consistency
+
+lock, program = sys.argv[1:3]
+working = Path(lock + '.working')
+working.touch()
+run = subprocess.Popen([sys.executable, program, lock, '-m', 'gator_workbench.cli', 'run'], stdout=subprocess.PIPE,
+                       text=True)
+said = dict(run.stdout.readline().split() for _ in range(2))
+middle, inner = int(said['middle']), int(said['held'])
+parent = lambda: int(consistency._proc_stat(inner)[1])
+answer = dict(me=os.getpid(), run=run.pid, inner=inner, before=consistency.lock_holder(lock))
+os.kill(middle, signal.SIGKILL)
+deadline = time.monotonic() + 10
+while parent() == middle:                         # process 1 of this namespace, this program, takes the lane over
+    assert time.monotonic() < deadline
+    time.sleep(0.02)
+answer.update(parent=parent(), after=consistency.lock_holder(lock))
+working.unlink()
+os.waitpid(inner, 0)
+run.wait()
+print(json.dumps(answer))
+'''
+
+
+def test_a_lane_of_a_lane_names_the_run_until_the_lane_between_is_killed(tmp_path):
+    """A lane may start a lane of its own: the one that holds the lock names the run, through the lane between. Where
+    that lane is killed, the one that holds the lock belongs to process 1, and the run works on: the words said "a lane
+    of a run that is no longer there" until the fifth review of record 7.490."""
+    program = tmp_path / 'a_run.py'
+    program.write_text(LANES)
+    answer = in_namespace('pid', MIDDLE_LANE_KILLED, tmp_path / 'session.lock', program)
+    assert answer['before'].startswith(f"a run started from a command line (process {answer['run']}, started "), answer
+    assert answer['me'] == 1 and answer['parent'] == 1, answer
+    assert answer['after'].startswith(
+        f"a lane whose run, or the lane that started it, is no longer there (process {answer['inner']}, "), answer
+
+
+def test_a_command_line_that_holds_the_word_multiprocessing_is_no_lane(tmp_path):
+    """A lane is a process that multiprocessing started ("-c 'from multiprocessing.spawn import spawn_main; ...'
+    --multiprocessing-fork"). A run whose command line holds the word elsewhere - in its folder's name, its task's -
+    was taken for a lane, and the process that started it was named in its place (record 7.490)."""
+    holder = holder_of(tmp_path / 'multiprocessing' / 'session.lock')
+    try:
+        said = consistency.lock_holder(tmp_path / 'multiprocessing' / 'session.lock')
+        assert said.startswith(f'a process (process {holder.pid}, started '), said
+    finally:
+        let_go(holder)
 
 
 # ---- one question, one reading of the descriptors -------------------------------------------------------------------

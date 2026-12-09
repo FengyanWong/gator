@@ -4232,16 +4232,19 @@ number, start time and command line, read from `/proc` without taking the lock, 
 process's name and may cut a character in two. The process named is one seen to keep the lock, which need not be the one
 that took it: for a shell queue it is the shell, not the flock(1) that has ended. Where none is seen, a living taker
 whose descriptors cannot be read - another user's, as a rule - is named, with the words that it may have left the lock
-to another process; it lives while any of its threads does. For a lane of a run (multiprocessing) the run that started
-it is named - where the lane is that taker, with the words that its lane took the lock -, process 1 only where it is a
-Python program whose command line names a run (`gator-workbench run ...`, `python -m gator_workbench.cli run ...`: a
-container whose command is the run), not a shell that runs it; a lane whose run has ended is named "a lane of a run that
-is no longer there"; a lock that nobody who can be looked at keeps - its taker has ended or was never a process here,
-and the keeper is another user's or outside the container - is said to be one, record 7.490) and that nothing in the
-task needs changing - check again when that run has ended. A Start, Baseline simulation or Resume is refused with the
-same words. Before 7.207 this read "The run adapter could not use the working copy ... BlockingIOError" with the advice
-for a changed copy (press Save task), which was wrong: a run started from a command line or another session is not shown
-on the page.
+to another process; it lives while any of its threads does. For a lane of a run (a process that multiprocessing started)
+the run that started it is named, also through a lane that started the lane - where the lane is that taker, with the
+words that its lane took the lock. Process 1 of a container, also seen from outside it, where it has another number, is
+that run only where it keeps a pipe of the lane's, as whoever started a lane does (a container whose command is the run:
+`gator-workbench run ...`, `python -m gator_workbench.cli run ...`), not a shell that runs the run nor a run that took
+another run's lane over; where what the two have open cannot be read, only where it is a Python program (also one
+started through an emulator) whose command line names a run. A lane whose run, or the lane that started it, has ended
+is named "a lane whose run, or the lane that started it, is no longer there"; a lock that nobody who can be looked at
+keeps - its taker has ended or was never a process here, and the keeper is another user's or outside the container - is
+said to be one, record 7.490) and that nothing in the task needs changing - check again when that run has ended. A
+Start, Baseline simulation or Resume is refused with the same words. Before 7.207 this read "The run adapter could not
+use the working copy ... BlockingIOError" with the advice for a changed copy (press Save task), which was wrong: a run
+started from a command line or another session is not shown on the page.
 
 Not compared: an original cell against a copy the workbench made of it before 2026-09-23. Such a copy was made once,
 and a later change of the original is not taken over. Since then the working copy is the cell you declared, so there
@@ -4837,13 +4840,14 @@ The tests take nothing from the machine that runs them beyond the README's insta
   `tests/conftest.py`); `TMPDIR=<folder>` gives another.
 - **Process numbers and mounts.** The suite passes in a pid namespace of its own (a container, WSL), where `/proc/locks`
   leaves out a lock whose taker has ended: two tests of a shell queue's lock failed there until the look read the
-  processes' descriptors. `test_wb_lock_look.py` makes such a namespace itself - four tests: a shell queue's lock, a
+  processes' descriptors. `test_wb_lock_look.py` makes such a namespace itself - six tests: a shell queue's lock, a
   `/proc` without its list of locks, a lane whose run has ended in a container whose process 1 is a Python program or a
-  shell, a run that is process 1 - and an overlay whose layers are two file systems, with `unshare` and a user namespace
-  (`helpers.in_namespace`): the look is shown on the real thing, and where a namespace cannot be made (no `unshare`,
-  user namespaces switched off, a container that hides parts of `/proc`) those five tests are skipped and say why. A
-  process a test starts to hold a lock ends with its input (`helpers.holder_of`, `helpers.shell_queue`): none is left
-  when pytest itself is killed.
+  shell (dash and bash, looked at from inside and from outside), a run that is process 1, one that takes another run's
+  lane over, a lane of a lane whose lane between is killed - and an overlay whose layers are two file systems, with
+  `unshare` and a user namespace (`helpers.in_namespace`): the look is shown on the real thing, and where a namespace
+  cannot be made (no `unshare`, user namespaces switched off, a container that hides parts of `/proc`) those seven tests
+  are skipped and say why. A process a test starts to hold a lock ends with its input (`helpers.holder_of`,
+  `helpers.shell_queue`): none is left when pytest itself is killed.
 - **What is true of the machine is asked of the machine.** The two tests that run the real probe and connect
   processes expect the reason that holds here for virtuoso-bridge, missing or of another version than the verified
   one, found without the product (`fakes_connection.bridge_reason_here`): accepting either on every machine let a

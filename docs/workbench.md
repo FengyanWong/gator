@@ -301,7 +301,10 @@ started with." - branch record SIF-72). Run configuration's model line and this 
 * Whether a run's worker is alive is read from its lock at every status read (`RunLock.held`). The test asks for a
   shared lock, so reads at the same moment never take each other for a worker (record 7.134). An exclusive test did:
   for an instant after an Abort the header went back from "Start" to "Aborting...", and a Start or Resume could be
-  refused as "already running". Starting or resuming waits up to 0.2 s for such a read to let go.
+  refused as "already running". Starting or resuming waits up to 0.2 s for such a read to let go. A Virtuoso session's
+  lock and a cell's are not tested so: whoever takes them - a run's adapter at its connect, Save task's write - waits
+  for nothing, so Corner check's busy test and Save folders look at them without taking them (record 7.491;
+  § Connection profiles, "Who asks the look").
 
 Browser checks: `frontend/scripts/run_control_check.mjs` (fixtures only, safe next to a live run) and
 `frontend/scripts/run_control_live_check.mjs` (real MOCK worker; needs a scratch backend, refuses port 8765).
@@ -1587,6 +1590,24 @@ two descriptors; and readings may show the line of a lock on such a file more th
 them and one of the two more then read -, which while other processes take and let go locks fast is no rarity (the third
 review of record 7.490: 85 looks in 13,021 with 400 locks taken and let go 20,000 times a second).
 
+**Who asks the look.** The gate's question (`api.app.session_idle`), the choice of a session (`session_routing`), Check
+now's busy step, and since record 7.491 Corner check's busy test (`corner_check.bridge_busy`: the locks of the run's
+session and of its cell) and Save folders (`bridge_connect.save_directories`: every session's and cell's lock in the
+adapter state folder in use and in the one asked for), these two through `consistency.lock_held`. Until then those two
+asked `RunLock.held`, which takes a shared lock for a moment, and whoever takes a session's or a cell's lock takes it
+with `LOCK_EX | LOCK_NB` and waits for nothing: a real run or corner check at its connect (the cell's lock,
+`cdf_write.cell_lock`, then the optimizer's session lock, which the source digest keeps as it is) and Save task's write
+process, which then said "A real run or a check is using Virtuoso right now". Only the taker of a run's own lock waits
+such a test out (§ Start, Pause, Resume, Abort). Tried in record 7.491, beside a process that took and let go the
+session's and the cell's lock over and over, five runs of 2 s each on a quiet machine: Corner check's busy test, asked
+over and over, refused that process 3,067 times in 1,234,743 takes and Save folders 2,012 times in 1,424,908; looking
+without taking, neither refused it once, in 1,372,260 and 1,346,822 takes. A look costs more than the test did (here
+about 1.5 ms against 0.2 ms: a free lock makes it read the processes' descriptors, above). Where the look cannot say -
+no `/proc/locks` and nobody seen to keep the lock (not Linux, a `/proc` mounted `subset=pid`), a file that cannot be
+looked at, a look that fails - `lock_held` asks the lock as before, so a held lock never reads as free there; only there
+is a lock still taken to look. Any lock counts, a shared one too, which the test read as free. What the look reads as
+free although it is held (above), these two now read so as well; the test, which asked the kernel itself, saw it.
+
 ### Connecting from the panel (added 2026-09-20, user request)
 
 The left panel walks through the three steps of bringing the link up:
@@ -1790,9 +1811,10 @@ The values are stored as a `"directories"` block of `bridge_connection.json`, on
   - Adapter state and Simulator scratch are made when missing and written once;
   - the scratch must not be on a slow mount (9p, drvfs, ...);
   - the bridge checkout must exist.
-* Adapter state does not move while its session lock is held, in the old or the new folder (409 `folder_busy`). Every
-  GATOR process must use the same folder. A process started with other settings (`GATOR_WORKBENCH_SETTINGS_DIR`) reads
-  its own connection file, so give it the same block or set the variable.
+* Adapter state does not move while its session lock is held, in the old or the new folder (409 `folder_busy`): any
+  session's lock or cell's lock there (record 7.311), looked at without taking it since record 7.491 (§ Connection
+  profiles, "Who asks the look"). Every GATOR process must use the same folder. A process started with other settings
+  (`GATOR_WORKBENCH_SETTINGS_DIR`) reads its own connection file, so give it the same block or set the variable.
 * How the file is written:
   - the previous file is kept as `bridge_connection.json.before-<UTC>-folders`;
   - a file that cannot be read is never replaced, and a missing one is made with no connection in it;
@@ -1820,7 +1842,8 @@ A server started before 7.168 answers 404; the window then asks for a restart.
 Code: `directories.py` (the folders, reading, checks), `bridge_connect.save_directories`, and where the folders are used:
 `paths.bridge_state_dir`, `layout.local_scratch`, `bridge_connect.detect_setup`,
 and `bridge_setup` (`_remote_path`, `_ic_folders`, `maestro_netlist`). The window is
-`frontend/src/panels/ConnectionFolders.tsx`. Tests: `tests/workbench/test_wb_directories.py`; browser check
+`frontend/src/panels/ConnectionFolders.tsx`. Tests: `tests/workbench/test_wb_directories.py`, and for the look at the
+locks `tests/workbench/test_wb_lock_probe.py`; browser check
 `connection_panel_check.mjs` ("Folders").
 
 ## Output layout
@@ -2375,8 +2398,10 @@ rule, and stay while a saved configuration still asks for corners, so that it ca
   simulations?"; no = nothing is created), then, as Start does, the connection gate (unknown layers are asked about).
   The check writes each design's widths into the cell with the same adapter a run uses, simulates its five corners,
   and at the end writes the recorded widths back and reads them back; the tab says whether that worked. It is refused
-  while a real run or another check holds Virtuoso. Two failures in a row that are not the design's (timeout, transport,
-  license, simulator) stop it, so no more budget is spent on a broken link; the cell is restored then too.
+  while a real run or another check holds Virtuoso: the lock of its connection's session or of its cell, looked at
+  without taking it since record 7.491 (§ Connection profiles, "Who asks the look"). Two failures in a row that are not
+  the design's (timeout, transport, license, simulator) stop it, so no more budget is spent on a broken link; the cell
+  is restored then too.
 * **MOCK** is free: the toy score has its optimum moved at each corner. It exercises the check, not a circuit.
 * It runs in a process of its own, like a run's worker, so a page reload or a backend restart does not cut it. **Stop**
   ends it after the simulation in flight. While it works the tab reads its progress every 1.5 s; otherwise nothing
@@ -2397,7 +2422,8 @@ rule, and stay while a saved configuration still asks for corners, so that it ca
   simulated a real corner. Real OTA7 corners have been simulated outside this tab: in reward v2's qualification
   (status record 7.95) and in the reward v2.1 gate check (7.108).
 
-Backend: `src/gator_workbench/corner_check.py`; tests `tests/workbench/test_wb_corner_check.py`. Browser check:
+Backend: `src/gator_workbench/corner_check.py`; tests `tests/workbench/test_wb_corner_check.py`, and for the busy test
+`tests/workbench/test_wb_lock_probe.py`. Browser check:
 `frontend/scripts/corner_check_check.mjs` (fixtures only; safe against the live backend).
 
 ## Reward and training conditions
@@ -4844,11 +4870,14 @@ The tests take nothing from the machine that runs them beyond the README's insta
   `/proc` without its list of locks, a lane whose run has ended in a container whose process 1 is a Python program or a
   shell (dash and bash, looked at from inside and from outside), a run that is process 1, one that takes another run's
   lane over, a lane of a lane whose lane between is killed - and an overlay whose layers are two file systems, with
-  `unshare` and a user namespace (`helpers.in_namespace`): the look is shown on the real thing, and where a namespace
-  cannot be made (no `unshare`, user namespaces switched off, a container that hides parts of `/proc`) those seven tests
-  are skipped and say why. A process a test starts to hold a lock ends with its input (`helpers.holder_of`,
-  `helpers.shell_queue`), and the lanes and runs of the lane tests end when the test lets go or after two minutes at
-  most: none is left for long when pytest itself is killed.
+  `unshare` and a user namespace (`helpers.in_namespace`): the look is shown on the real thing. `test_wb_lock_probe.py`
+  makes two more pid namespaces (record 7.491): a shell queue's session lock, with and without a list of locks, which
+  Corner check's busy test and Save folders see without taking a lock. Where a namespace cannot be made (no `unshare`,
+  user namespaces switched off, a container that hides parts of `/proc`) those nine tests are skipped and say why. A
+  process a test starts to hold a lock ends with its input (`helpers.holder_of`, `helpers.shell_queue`), and the lanes
+  and runs of the lane tests end when the test lets go or after two minutes at most, as does the taker of
+  `test_wb_lock_probe.py`, which takes and lets go a lock over and over: none is left for long when pytest itself is
+  killed.
 - **What is true of the machine is asked of the machine.** The two tests that run the real probe and connect
   processes expect the reason that holds here for virtuoso-bridge, missing or of another version than the verified
   one, found without the product (`fakes_connection.bridge_reason_here`): accepting either on every machine let a

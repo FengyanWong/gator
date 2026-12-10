@@ -1,5 +1,6 @@
 """The run lock and its probe (RunLock.held, review of 2026-10-01). A worker holds the lock exclusively for its whole life;
-the probe behind "worker alive" (run status, corner checks, bridge busy) must never mistake another probe for a worker.
+the probe behind "worker alive" (run status, corner checks) must never mistake another probe for a worker. A session's
+or a cell's lock is not probed so since record 7.491: its takers wait for nothing (test_wb_lock_probe.py).
 Two status reads at the same moment - the page's poll and another request - said "worker alive" for a stopped run, and
 the header went back from "Start" to "Aborting..."; an exclusive probe could also make a Resume fail as "already
 running"."""

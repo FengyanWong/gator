@@ -24,6 +24,7 @@ import threading
 
 from .connection import named_or_active
 from .paths import bridge_cell_lock, bridge_session_lock
+from .run_lock import RunLock
 from .security import redact
 from .storage.dataset import utcnow
 from .virtuoso_setup import differences
@@ -534,6 +535,26 @@ def lock_pids(path) -> list | None:
     looks inside it share that reading, which a look reads anew where it finds lines that only the descriptors can
     explain and the reading is older than the list (`_look`)."""
     return _look(path)[0]
+
+
+def lock_held(path) -> bool:
+    """Whether a process holds the flock on `path` - a Virtuoso session's lock or a cell's -, found WITHOUT taking the
+    lock (`lock_pids`): Corner check's busy test (`corner_check.bridge_busy`) and Save folders
+    (`bridge_connect.save_directories`) ask it (record 7.491). Until then both asked `RunLock.held`, which takes a
+    shared lock for a moment, and every process that takes these locks does so with LOCK_EX | LOCK_NB and waits for
+    nothing: a real run or corner check at its connect (the optimizer's adapter, under the source digest, and the
+    cell's lock, `cdf_write.cell_lock`) and Save task's write ("A real run or a check is using Virtuoso right now",
+    `bridge_setup`) failed when they came in that moment. Only the taker of a run's own lock waits such a probe out
+    (`RunLock.acquire`). Any lock counts, a shared one too, as in `lock_pids`.
+    Where the look cannot say - `lock_pids` gives None (not Linux, a /proc without its list of locks where no process
+    is seen to keep the lock, a file that cannot be looked at) or fails - the lock is asked as before (`RunLock.held`),
+    so that a held lock never reads as free there; only there is a lock still taken to look. What the look reads as
+    free although it is held: `lock_pids`."""
+    try:
+        pids = lock_pids(path)
+    except Exception:                                          # a look that fails: the lock is asked, as before
+        pids = None
+    return RunLock.held(path) if pids is None else bool(pids)
 
 
 def lock_holder(path) -> str | None:

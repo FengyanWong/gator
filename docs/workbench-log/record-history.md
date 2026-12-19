@@ -784,3 +784,7 @@ One row per commit, newest last.
 | `34c2782` | 12-09 02:18 | 7.490 | Record 7.490: a held session lock seen where stat() and /proc/locks name other devices, and in a container; the tests take no folder, switch or program from the machine; the record log rolled over |
 | `0842cfa` | 12-10 15:06 | 7.491 | Session and cell locks looked at without taking them: Corner check's busy test and Save folders no longer refuse a run or a task save that takes one in that moment (record 7.491) |
 | `192f977` | 12-16 01:58 | 7.492 | README: rewritten in a person's voice; no fact, number, link or command lost (record 7.485) |
+| `31f2a69` | 12-10 15:11 | 7.491 | Record 7.491: Corner check's busy test and Save folders look at a Virtuoso session's lock and a cell's without taking them; the record log rolled over |
+| `cde75c4` | 12-16 02:01 | 7.492 | Record 7.485: the README rewritten in a person's voice; the commit rows owed by records 7.483 and 7.484 |
+| `dc66f68` | 12-16 02:12 | 7.492 | Merge pull request #1: README rewritten in a person's voice (record 7.485) |
+| `9fdb5d1` | 12-19 00:52 | 7.493 | Merge the lock-look and cross-site branch (records 7.485-7.491) into main; main's README record 7.485 renumbered 7.492 |

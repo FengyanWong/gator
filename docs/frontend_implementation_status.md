@@ -576,3 +576,4 @@ Newest last. Each entry's heading in the log also gives its date, its session an
 | 7.490 | A held session lock seen where `stat()` and `/proc/locks` name other devices, and in a container; the tests take no folder, switch or program from the machine |
 | 7.491 | Corner check's busy test and Save folders look at session and cell locks without taking them |
 | 7.492 | The README rewritten in a person's voice ("you", the author as "I", plain sentences); no fact, number, link or command lost |
+| 7.493 | The lock-look and cross-site branch (7.485-7.491) merged into `main`; `main`'s README record 7.485 renumbered 7.492 |

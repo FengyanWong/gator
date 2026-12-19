@@ -10,6 +10,12 @@ import pytest
 from gator_workbench.api import support
 
 OPTIONS = dict(exclude_roots=('work', 'control', 'waveforms', 'checkpoints'), exclude_dirs=('_quarantine',))
+# A member name beyond Latin-1, where file names can hold one: Python 3.10 under a legacy 8-bit locale (ISO-8859-1,
+# no UTF-8 mode) encodes file names in that locale and cannot (record 7.490).
+try:
+    NON_LATIN = {os.fsdecode(os.fsencode('data/\u03bc.txt')): '\u03bc synthetic'.encode()}
+except UnicodeEncodeError:
+    NON_LATIN = {}
 
 
 def _files(root):
@@ -17,7 +23,7 @@ def _files(root):
     contents = {'run_manifest.json': b'{"origin":"synthetic","provenance":"mock"}',
                 'logs/events.jsonl': b'{"origin":"synthetic","event":"saved"}\n' * 300,
                 'logs/errors.jsonl': b'', 'exports/measurements.csv': b'name,value\nsynthetic,0.5\n' * 100,
-                'data/work/kept.txt': b'nested work is included', 'data/\u03bc.txt': '\u03bc synthetic'.encode(),
+                'data/work/kept.txt': b'nested work is included', **NON_LATIN,
                 'work/deep/omitted.txt': b'excluded', 'control/omitted.json': b'{}',
                 'waveforms/omitted.bin': b'excluded', 'checkpoints/omitted.pt': b'excluded',
                 'data/_quarantine/omitted.parquet': b'excluded'}

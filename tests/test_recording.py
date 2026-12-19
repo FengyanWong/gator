@@ -4,6 +4,7 @@ from dataclasses import replace
 import json
 from pathlib import Path
 import random
+import shutil
 import sqlite3
 
 import pytest
@@ -380,6 +381,22 @@ def _process_record(store, context, worker):
         assert store.call('finish', key, result(i / 10)) == ack
 
 
+# How long a spawned child may take. It is a fresh interpreter with the real os.fsync (conftest's cheap one reaches only
+# the test process), and on a loaded machine one outlasted the 30 s it was given where it takes 0.35 s alone (record
+# 7.437): the bound is for a hang, not for speed (record 7.488).
+CHILD_SECONDS = 300
+
+
+def _joined(process):
+    """Wait up to CHILD_SECONDS for a spawned child; one still running then is killed, so it cannot hold up the exit."""
+    process.join(CHILD_SECONDS)
+    if process.is_alive():
+        process.kill()
+        process.join()
+    return process.exitcode
+
+
+@pytest.mark.usefixtures('room_for_recording_socket')
 def test_spawned_process_workers_share_one_writer(opamp, tmp_path):
     import multiprocessing
     from analog_optimizer.recording import start_service
@@ -390,8 +407,7 @@ def test_spawned_process_workers_share_one_writer(opamp, tmp_path):
         for process in processes:
             process.start()
         for process in processes:
-            process.join(30)
-            assert process.exitcode == 0
+            assert _joined(process) == 0
         assert proxy.call('read', 'run', context[0])['summary']['evaluations'] == 15
         for row in proxy.call('read', 'evaluations'):
             assert unpack(row['request'])['worker_id'] == row['id'].split('-')[0]
@@ -480,8 +496,7 @@ def test_abnormal_process_exit_keeps_commits_and_pending(opamp, tmp_path):
     root = tmp_path / 'crash'
     process = multiprocessing.get_context('spawn').Process(target=_crash_after_commit, args=(root, opamp))
     process.start()
-    process.join(30)
-    assert process.exitcode == 23
+    assert _joined(process) == 23
     with ExperimentStore(root) as recovered:
         assert recovered.call('read', 'evaluation', 'committed')['result']['metrics']['score'] == .96
         assert [r['id'] for r in recovered.call('pending')] == ['pending']
@@ -531,13 +546,30 @@ def test_cancellation_and_long_errors_are_recorded_without_cleanup(store, opamp,
     assert list((store.root / 'temporary').iterdir())
 
 
-def test_project_snapshot_captures_uncommitted_sources_without_pdk(tmp_path):
-    from analog_optimizer.recording.provenance import project_snapshot, fingerprint
+# A recording run records the code's version with git (analog_optimizer/recording/provenance.py), which raises where the
+# program is not installed: a copy of the repository downloaded as an archive needs none (record 7.490).
+NEEDS_GIT = pytest.mark.skipif(shutil.which('git') is None, reason='the git program is not installed: a recording run '
+                               'records the code version with it')
+
+
+@NEEDS_GIT
+def test_project_snapshot_captures_uncommitted_sources_without_pdk(tmp_path, monkeypatch):
+    from analog_optimizer.recording.provenance import project_snapshot
+    # A folder outside Git, also where pytest's temporary folder is inside a work tree, or the tests run from a Git hook
+    monkeypatch.setenv('GIT_CEILING_DIRECTORIES', str(tmp_path.parent))
+    monkeypatch.delenv('GIT_DIR', raising=False)
     source = tmp_path / 'project.py'
     source.write_text('x = 1.234567890123456\n')
     snapshot = project_snapshot(tmp_path, ['project.py'])
     assert snapshot['git_commit'] is None and snapshot['git_status'] == 'unavailable'
     assert snapshot['files']['project.py'] == source.read_bytes()
+
+
+def test_a_fingerprint_and_the_refusal_of_a_licence_file_need_no_git(tmp_path):
+    """The two checks of a snapshot that call no program: they run where git is not installed too (record 7.490)."""
+    from analog_optimizer.recording.provenance import project_snapshot, fingerprint
+    source = tmp_path / 'project.py'
+    source.write_text('x = 1.234567890123456\n')
     assert fingerprint(source)['bytes'] == source.stat().st_size
     (tmp_path / 'license.dat').write_text('do not copy')
     with pytest.raises(ValueError):

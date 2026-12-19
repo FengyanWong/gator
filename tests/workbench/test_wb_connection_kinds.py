@@ -4,7 +4,9 @@ Everything here runs against FAKE bridges, FAKE runners and a fake probe process
 REAL, which launch what is actually on this host (`sh`, and `ngspice` only if it is installed). No test opens
 an SSH connection, contacts Virtuoso or uses the network."""
 import json
+import os
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 
@@ -16,6 +18,7 @@ from gator_workbench.bridge_connect import BridgeConnector, describe, perform_co
 from gator_workbench.connection import ConnectionMonitor, LAYERS, NGSPICE_LAYERS, run_layers
 from gator_workbench.storage.atomic import read_json, read_jsonl, write_json
 from helpers import bridge_settings as settings, workbench_app   # noqa: F401 - an imported fixture belongs to this module
+from helpers import runnable
 from fakes_connection import FakeBridge, FakeTunnel, reasons, states, write_profiles
 
 VERSION_TEXT = '******\n** ngspice-36 : Circuit level simulation program\n** The U. C. Berkeley CAD Group\n******\n'
@@ -238,22 +241,36 @@ def test_the_ngspice_check_launches_nothing_that_survives_it_and_uses_no_shell()
     assert ngspice_link.ssh_argv('sim-host', 'true')[-3:] == ['--', 'sim-host', 'true']            # `--` ends ssh's own options
 
 
-def test_REAL_remote_command_line_runs_under_sh_and_leaves_no_file_behind(tmp_path):
-    """REAL `sh`, fake ngspice: the remote command is executed as the remote shell would, minus the network."""
-    fake = tmp_path / 'ngspice'
+def test_REAL_remote_command_line_runs_under_sh_and_leaves_no_file_behind(tmp_path, monkeypatch):
+    """REAL `sh`, fake ngspice: the remote command is executed as the remote shell would, minus the network. The program
+    is named as a profile names it - not at all, or by a path - and by the temporary folder's own path only where that
+    is one an "ngspice_bin" setting may hold: not with the @ of /tmp/pytest-of-<user>, or a space (record 7.490)."""
+    if os.pathsep in str(tmp_path):
+        pytest.skip(f'the temporary folder has a "{os.pathsep}" in its path and cannot be put on the PATH: {tmp_path}. '
+                    'Give pytest another one: --basetemp=<folder>')
+    fake, seen = tmp_path / 'ngspice', tmp_path / 'deck-seen'
     fake.write_text('#!/bin/sh\nif [ "$1" = "--version" ]; then echo "** ngspice-99 : fake"; exit 0; fi\n'
-                    f'[ "$1" = "-b" ] && grep -q "^r2 out 0 1k" "$2" && echo "$2" > {tmp_path}/deck-seen && echo "v(out) = 5.000000e-01"\n')
-    fake.chmod(0o755)
+                    f'[ "$1" = "-b" ] && grep -q "^r2 out 0 1k" "$2" && echo "$2" > {shlex.quote(str(seen))} '
+                    '&& echo "v(out) = 5.000000e-01"\n')
+    runnable(fake)
+    monkeypatch.setenv('PATH', f'{tmp_path}{os.pathsep}{os.environ["PATH"]}')   # not set: `ngspice`, found on the PATH
+    monkeypatch.chdir(tmp_path)                                                 # set: a path, here ./ngspice
 
     class ShellInsteadOfSsh(ngspice_link.RealRunner):
         """A runner that executes the remote shell command locally for quoting checks."""
+        def which(self, program):
+            return program            # `sh` stands in for ssh below: this machine needs no ssh program (record 7.485)
+
         def run(self, argv, **kwargs):
             assert argv[0] == 'ssh' and argv[-3] == '--'
             return super().run(['sh', '-c', argv[-1]], **kwargs)
-    layers = ngspice_link.run_layers(ShellInsteadOfSsh(), dict(kind='ngspice_ssh', ssh_host='sim-host', ngspice_bin=str(fake)))
-    assert set(states(layers).values()) == {'ok'} and layers[2]['details']['version'] == '99'
-    deck = Path((tmp_path / 'deck-seen').read_text().strip())
-    assert deck.is_absolute() and not deck.exists()                                              # mktemp'ed, used, removed
+    absolute = [dict(ngspice_bin=str(fake))] if ngspice_link.PROGRAM.match(str(fake)) else []
+    for setting in ({}, dict(ngspice_bin='./ngspice'), *absolute):
+        layers = ngspice_link.run_layers(ShellInsteadOfSsh(), dict(kind='ngspice_ssh', ssh_host='sim-host', **setting))
+        assert set(states(layers).values()) == {'ok'} and layers[2]['details']['version'] == '99', setting
+        deck = Path(seen.read_text().strip())
+        assert deck.is_absolute() and not deck.exists(), setting                          # mktemp'ed, used, removed
+        seen.unlink()
 
 
 def test_REAL_probe_of_ngspice_on_this_host_reports_what_is_really_here(tmp_path):

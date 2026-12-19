@@ -3,6 +3,7 @@ headless `virtuoso -beanhost ... -beanLogFile <logs>/amps_Service<N>.log ... -mp
 should end it, and some are never told and hold their memory for good. `bridge_setup._session_close` follows every close
 with a look at those helpers. The host-side check is run here for real, by a stand-in Virtuoso on stand-in processes."""
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -11,11 +12,22 @@ import types
 import pytest
 
 from gator_workbench import bridge_setup
+from helpers import runnable
 
-# One group, one worker: a look also finds the helpers of a Virtuoso that no longer runs - another test's stand-ins,
-# were two of these tests to run at the same time.
-pytestmark = [pytest.mark.skipif(not sys.platform.startswith('linux'), reason='the check reads /proc, as on the simulator host'),
-              pytest.mark.xdist_group('maestro_helpers')]
+# A look made here runs the product's host line for real, but over this test's own stand-ins only (`Virtuoso.own`): it
+# can neither find nor remove a process it did not start - the user's Virtuoso and its helpers, or another test's. So
+# these tests need no worker of their own any more: until record 7.490 they were one xdist_group, because a look found
+# the stand-ins of a test running beside it.
+pytestmark = pytest.mark.skipif(not sys.platform.startswith('linux'),
+                                reason='the check reads /proc, as on the simulator host')
+
+
+def must(holds, what):
+    """A check the stand-in makes on what the product hands it. The product calls the stand-in inside `except
+    Exception`, which took an `assert` for a look that failed: the tests then failed later, on an empty answer that
+    did not say why. `pytest.fail` is no Exception and reaches pytest (record 7.490, its review)."""
+    if not holds:
+        pytest.fail(f'the stand-in Virtuoso was handed something else than the product writes: {what}')
 
 
 def named(tmp_path, folder, name, text):
@@ -23,8 +35,7 @@ def named(tmp_path, folder, name, text):
     program = tmp_path / folder / name
     program.parent.mkdir()
     program.write_text(text)
-    program.chmod(0o755)
-    return program
+    return runnable(program)
 
 
 def running_as(process, name):
@@ -39,9 +50,9 @@ def running_as(process, name):
 class Virtuoso:
     """A stand-in Virtuoso: a process named virtuoso that runs the clean-up's ``sh(...)`` as its own child, and answers
     like the bridge - a SKILL string with the line ends written out. `in_use` = a Maestro session or an ADE window open."""
-    def __init__(self, tmp_path, tag='v'):
-        """Start a named shell-process stand-in that executes the fixture's submitted jobs."""
-        self.calls, self.in_use, self.folder = [], False, tmp_path
+    def __init__(self, tmp_path, tag='v', own=()):
+        """Start a named shell-process stand-in that runs the fixture's submitted jobs; `own`: the test's processes."""
+        self.calls, self.in_use, self.folder, self.own = [], False, tmp_path, own
         program = named(tmp_path, f'virtuoso-{tag}', 'virtuoso', '#!/bin/sh\nwhile read -r file; do sh "$file"; echo done; done\n')
         self.process = running_as(subprocess.Popen([str(program)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True), 'virtuoso')
         self.pid = self.process.pid
@@ -51,19 +62,27 @@ class Virtuoso:
         self.calls.append(text)
         if 'maeCloseSession' in text:
             return types.SimpleNamespace(ok=True, errors=[], output='t')
-        assert 'if(or(maeGetSessions() null(windows) car(windows)) then all = "maestro in use" else ' in text
-        assert 'rexMatchp("ADE Assembler" n)' in text and 'rexMatchp("ADE Explorer" n)' in text and 'deleteFile(out)' in text
-        assert 'car(errset(axlGetWindowSession(w)))' in text and 'car(errset(w~>davSession))' in text
+        for part in ('if(or(maeGetSessions() null(windows) car(windows)) then all = "maestro in use" else ',
+                     'rexMatchp("ADE Assembler" n)', 'rexMatchp("ADE Explorer" n)', 'deleteFile(out)',
+                     'car(errset(axlGetWindowSession(w)))', 'car(errset(w~>davSession))'):
+            must(part in text, f'{part!r} is not in the SKILL text {text!r}')
         if self.in_use:
             return types.SimpleNamespace(ok=True, errors=[], output='"maestro in use"')
-        [literal] = re.findall(r'sh\(strcat\("((?:[^"\\]|\\.)*)" out " 2>/dev/null"\)\)', text)
-        command = re.sub(r'\\(.)', r'\1', literal)                       # what SKILL makes of the literal
-        assert command.endswith(' > ')
+        literals = re.findall(r'sh\(strcat\("((?:[^"\\]|\\.)*)" out " 2>/dev/null"\)\)', text)
+        must(len(literals) == 1, f'not one host line in the SKILL text {text!r}')
+        command = re.sub(r'\\(.)', r'\1', literals[0])                   # what SKILL makes of the literal
+        must(command.endswith(' > '), f'the host line does not end where its output file follows: {command!r}')
+        every = 'for d in /proc/[0-9]*; do '                             # the product looks at all the user's processes
+        # here: at the test's own, not yet reaped
+        must(command.count(every) == 1, f'the loop over every process is not in the host line once: {command!r}')
+        mine = ' '.join(f'/proc/{process.pid}' for process in self.own if process.returncode is None)
+        command = command.replace(every, f'for d in {mine}; do ')
         job, out = self.folder / f'job{len(self.calls)}.sh', self.folder / f'job{len(self.calls)}.out'
-        job.write_text(command + str(out) + ' 2>/dev/null\n')
+        job.write_text(command + shlex.quote(str(out)) + ' 2>/dev/null\n')      # the product's: a /tmp name SKILL makes
         self.process.stdin.write(f'{job}\n')
         self.process.stdin.flush()
-        assert self.process.stdout.readline().strip() == 'done'
+        answer = self.process.stdout.readline().strip()
+        must(answer == 'done', f'it answered {answer!r} to the host line')
         return types.SimpleNamespace(ok=True, errors=[], output='"' + out.read_text().replace('\n', '\\n') + '"')
 
     def end(self):
@@ -76,11 +95,12 @@ class Virtuoso:
 @pytest.fixture
 def host(tmp_path):
     """Provide named Virtuoso and helper-process stand-ins and stop them during teardown."""
-    started = []
+    started, own = [], []                                                # own: every process this test starts
 
     def virtuoso(tag='v'):
         """Start a named Virtuoso stand-in and register it for fixture teardown."""
-        started.append(Virtuoso(tmp_path, tag))
+        started.append(Virtuoso(tmp_path, tag, own))
+        own.append(started[-1].process)
         return started[-1]
 
     def helper(number, of, *, name='virtuoso', first='-beanhost', option='-beanLogFile', log='amps_Service{}.log'):
@@ -89,6 +109,7 @@ def host(tmp_path):
         process = subprocess.Popen([str(program), first, 'HOST', '-beanport', '11363', '-beanbinlog', '', option,
                                     str(tmp_path / log.format(number)), '-mpssession', f'virtuoso{of}', '-mpshost', 'HOST',
                                     '-davinciService', 'DaVinciService_12'], stdin=subprocess.PIPE)
+        own.append(process)
         started.append(types.SimpleNamespace(end=lambda: (process.poll() is None and process.kill(), process.wait(timeout=5))))
         return running_as(process, name[:15])
 

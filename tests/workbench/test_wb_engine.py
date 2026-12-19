@@ -138,6 +138,43 @@ def test_launch_limit_is_a_hard_cap(tmp_path):
     assert s['totals']['spectre_launches'] == 7 and s['totals']['candidate_evaluations_charged'] == 7
 
 
+def test_the_free_space_limit_stops_a_run_only_below_it(tmp_path, monkeypatch):
+    """Output settings' "min_free_bytes", 1 GiB by default. The other tests' runs ask for none (helpers.make_config), so
+    that a small or nearly full temporary disk does not end every one of them here; so this test shows both sides of
+    the limit, with a free space of its own instead of the machine's: a run goes on with the default limit and with
+    exactly what is free, starts nothing with one byte more, and one whose disk fills while it works dispatches nothing
+    more and keeps what it has recorded."""
+    room = dict(free=5 * 1024**3)
+    monkeypatch.setattr(engine_module.shutil, 'disk_usage',
+                        lambda path: SimpleNamespace(total=2 * room['free'], used=room['free'], free=room['free']))
+    free = room['free']
+    assert schema.OutputSettings.model_fields['min_free_bytes'].default == 1024**3
+    for limit in (1024**3, free):
+        root = tmp_path / f'room-{limit}'
+        layout, state = execute(make_config(root, run=dict(max_evaluations=6), output=dict(min_free_bytes=limit)), root)
+        assert state == 'completed' and len(by_seq(layout)) == 6, limit
+    root = tmp_path / 'short'
+    layout, state = execute(make_config(root, output=dict(min_free_bytes=free + 1)), root)
+    s = summary(layout)
+    assert state == 'failed' and s['stop_reason'] == 'insufficient_storage' and by_seq(layout) == []
+    assert s['error'] == f'Only {free} bytes free on the output filesystem (minimum {free + 1})'
+    assert s['totals']['candidate_evaluations_charged'] == 0 and s['totals']['spectre_launches'] == 0
+    # the disk fills during the run: once three evaluations are recorded, one byte less than the limit is free
+    check = engine_module.RunEngine._check_limits
+
+    def filling(self):
+        if self.dataset.last_seq >= 3:
+            room['free'] = free - 1
+        check(self)
+    monkeypatch.setattr(engine_module.RunEngine, '_check_limits', filling)
+    root = tmp_path / 'filling'
+    layout, state = execute(make_config(root, run=dict(max_evaluations=40), output=dict(min_free_bytes=free)), root)
+    s, recorded = summary(layout), by_seq(layout)
+    assert state == 'failed' and s['stop_reason'] == 'insufficient_storage' and 3 <= len(recorded) < 40
+    assert s['error'] == f'Only {free - 1} bytes free on the output filesystem (minimum {free})'
+    assert s['totals']['candidate_evaluations_charged'] == len(recorded)
+
+
 def test_consecutive_failures_stop_safely_with_data_saved(tmp_path):
     # 'nan' = the simulator ran but every measurement is unusable: a failure, yet NOT an infrastructure failure
     config = make_config(tmp_path, run=dict(max_evaluations=40, max_consecutive_failures=3))
@@ -363,29 +400,38 @@ def test_resume_refuses_a_changed_task_and_a_running_run(tmp_path):
 @dataclass
 class CancelHeldFactory(ScriptedEnvFactory):
     """Lane 1's first step (its second simulation, after its reset) does not end on its own: it waits until the engine
-    has read the cancel (the run's stop/condition file exists) AND has recorded an evaluation as cancelled (a cancelled
-    condition receipt in events.jsonl). The stop file alone would not do: the engine writes it before it looks at the
-    jobs, so a job released by it could still end first. No delay decides anything (review round 5, E2: with timed
+    has read the cancel (the run's stop/condition file exists) AND has recorded THAT evaluation as cancelled (a
+    cancelled condition receipt in events.jsonl for an evaluation the dispatch journal gave to lane 1). The stop file
+    alone would not do: the engine writes it before it looks at the jobs, so a job released by it could still end
+    first. Nor would any cancelled receipt (record 7.490): the engine looks at lane 0 first, and lane 0's cancelled
+    evaluation - forced while it ran, or stopped before its launch - released lane 1, whose job could then end before
+    the engine looked at it and was recorded as a completed one (seen once in a whole regression under load; with the
+    engine held 0.5 s after lane 0's commit, 4 runs of 8). No delay decides anything (review round 5, E2: with timed
     jobs, 2 of 56 parallel copies had both jobs end before the cancel was read - status.json is written at most once a
     second)."""
     stop_file: str = ''
     events: str = ''
+    dispatches: str = ''
     deadline: float = 60.0                     # only if the engine never records the cancel; the test then fails
 
+    def own_cancel(self, lane) -> bool:
+        """Whether the engine has recorded an evaluation of `lane` as cancelled."""
+        own = {row['evaluation_id'] for row in read_jsonl(self.dispatches) if str(row.get('worker_id')) == str(lane)}
+        return any(e.get('event') == 'condition_receipt' and e.get('status') == 'cancelled'
+                   and e.get('evaluation_id') in own for e in read_jsonl(self.events))
+
     def __call__(self, lane):
-        """Hold the selected lane's second simulation until cancellation is observed or the deadline expires."""
+        """Hold the selected lane's second simulation until its cancellation is observed or the deadline expires."""
         env = super().__call__(lane)
         if str(lane) == '1':
             simulate, calls = env.backend.run_simulation, []
 
             def held(request):
-                """Delay the second simulation until the stop file and cancellation receipt are visible."""
+                """Delay the second simulation until the stop file and this lane's cancellation receipt are visible."""
                 calls.append(request)
                 if len(calls) == 2:
                     end = time.time() + self.deadline
-                    while time.time() < end and not (Path(self.stop_file).exists() and any(
-                            e.get('event') == 'condition_receipt' and e.get('status') == 'cancelled'
-                            for e in read_jsonl(self.events))):
+                    while time.time() < end and not (Path(self.stop_file).exists() and self.own_cancel(lane)):
                         time.sleep(0.01)
                 return simulate(request)
             env.backend.run_simulation = held
@@ -404,14 +450,21 @@ def test_forced_cancel_records_unfinished_evaluations_as_charged(tmp_path):
                                              effective.run.advanced.episode_length, {}, {},
                                              effective.run.advanced.episode_terminates_on_success,
                                              stop_file=str(layout.control / 'stop-condition-jobs.json'),
-                                             events=str(layout.logs / 'events.jsonl'))
+                                             events=str(layout.logs / 'events.jsonl'),
+                                             dispatches=str(layout.data / '_journal' / 'dispatch.jsonl'))
     assert engine.run() == 'cancelled'
     s = summary(layout)
     evaluations = by_seq(layout)
     assert s['termination']['forced'] and not s['termination']['normal_completion']
     assert len(evaluations) == s['totals']['candidate_evaluations_charged']    # started => charged => recorded
     cancelled = [e for e in evaluations if e['status'] == 'cancelled']
-    assert cancelled and all(not e['valid'] and 'unknown' in e['diagnostics'] for e in cancelled)
+    # Lane 1's held step is cancelled while it runs: its remote state is unknown. Lane 0's candidate, when it saw the stop
+    # file between its dispatch and its launch before the engine looked at that lane, was stopped before its launch
+    # (record 7.135): cancelled too, in its own words. Seen once under a full regression's load (record 7.488). Lane 0's
+    # job may as well have ended (recorded as it ended) or be cancelled while it runs, like lane 1's.
+    assert '1' in {e['worker_id'] for e in cancelled if 'unknown' in e['diagnostics']}
+    assert all(not e['valid'] and ('unknown' in e['diagnostics'] or 'stopped before nominal evaluation' in e['diagnostics'])
+               for e in cancelled)
     assert s['censoring']['status'] == 'right_censored' and s['output']['completeness'] == 'partial'
 
 
@@ -574,13 +627,15 @@ def test_a_run_paused_for_infrastructure_failures_continues_when_resumed(tmp_pat
 
 
 def test_a_candidate_a_pause_stops_before_its_launch_is_cancelled_not_a_failure_of_the_link(tmp_path, monkeypatch):
+    """One lane, so exactly one candidate is on its way when Pause is pressed (record 7.135's fix). With two lanes the
+    other lane's candidate can be on its way too, and is stopped as well: the next test holds both (record 7.487)."""
     from analog_optimizer.envs.sizing import CircuitSizingEnv
-    layout, _ = runs.prepare_run(make_config(tmp_path, threshold=1.5, run=dict(max_evaluations=40, concurrency=2)),
+    layout, _ = runs.prepare_run(make_config(tmp_path, threshold=1.5, run=dict(max_evaluations=40, concurrency=1)),
                                  roots_for(tmp_path))
     authorize, calls = CircuitSizingEnv.authorize_launches, {}
 
     def pause_on_the_way(env, allowance, *, stop_file=None):
-        """Request a pause during candidate authorization and wait for the lane's stop signal."""
+        """Request a pause during candidate authorization and wait for the run's stop signal."""
         authorize(env, allowance, stop_file=stop_file)
         calls[id(env)] = calls.get(id(env), 0) + (allowance > 0)
         if calls[id(env)] == 3 and 'paused' not in calls:       # Pause is pressed while this candidate is on its way
@@ -595,6 +650,47 @@ def test_a_candidate_a_pause_stops_before_its_launch_is_cancelled_not_a_failure_
     stopped = [e for e in evaluations if e['status'] == 'cancelled']
     assert len(stopped) == 1 and stopped[0]['failure_type'] == 'cancelled'
     assert 'stopped before nominal evaluation' in stopped[0]['diagnostics']
+    assert stopped[0]['dispatch_index'] == max(e['dispatch_index'] for e in evaluations)       # the run's last candidate
+    assert not [e for e in evaluations if e['failure_type'] and e['failure_type'].startswith('infrastructure')]
+
+
+def test_a_pause_stops_the_candidate_on_its_way_in_every_lane(tmp_path, monkeypatch):
+    """Two lanes, each holding its third candidate between authorization and launch when Pause is pressed: both are
+    stopped before their launch, each recorded as cancelled, and neither lane gets another candidate. The scheduler
+    hands both lanes their next candidates together when both finish together; the one test with two lanes that stood
+    here expected one cancellation and failed by timing when the other lane's candidate had not reached its launch yet
+    as Pause was pressed (records 7.196, 7.483, 7.487)."""
+    from analog_optimizer.envs.sizing import CircuitSizingEnv
+    layout, _ = runs.prepare_run(make_config(tmp_path, threshold=1.5, run=dict(max_evaluations=40, concurrency=2)),
+                                 roots_for(tmp_path))
+    authorize, lock, counts, held, both_held = (CircuitSizingEnv.authorize_launches, threading.Lock(), {}, [],
+                                                threading.Event())
+
+    def hold_on_the_way(env, allowance, *, stop_file=None):
+        """Each lane's third candidate waits here, authorized and not launched, until the other lane's waits too; the
+        second to arrive presses Pause, and both wait for the run's stop signal."""
+        authorize(env, allowance, stop_file=stop_file)
+        with lock:
+            counts[id(env)] = counts.get(id(env), 0) + (allowance > 0)
+            if counts[id(env)] != 3 or allowance <= 0:
+                return
+            held.append(id(env))
+            if len(held) == 2:
+                runs.send_command(layout.run_dir, 'pause')
+                both_held.set()
+        if not both_held.wait(30):                  # the other lane never came: no Pause, the run completes, the
+            return                                  # asserts say so
+        deadline = time.monotonic() + 30
+        while not Path(stop_file).exists() and time.monotonic() < deadline:
+            time.sleep(0.005)
+    monkeypatch.setattr(CircuitSizingEnv, 'authorize_launches', hold_on_the_way)
+    assert run_prepared(layout) == 'paused' and summary(layout)['stop_reason'] == 'user_pause'
+    evaluations = rows(layout, 'evaluations')
+    stopped = [e for e in evaluations if e['status'] == 'cancelled']
+    assert sorted(e['worker_id'] for e in stopped) == ['0', '1'], [(e['worker_id'], e['status']) for e in evaluations]
+    for one in stopped:
+        assert one['failure_type'] == 'cancelled' and 'stopped before nominal evaluation' in one['diagnostics']
+        assert one['dispatch_index'] == max(e['dispatch_index'] for e in evaluations if e['worker_id'] == one['worker_id'])
     assert not [e for e in evaluations if e['failure_type'] and e['failure_type'].startswith('infrastructure')]
 
 

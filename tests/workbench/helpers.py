@@ -23,6 +23,10 @@ from uuid import uuid4
 # process in /tmp (review round 5: 1,384 of them).
 if not os.environ.get('GATOR_WORKBENCH_SETTINGS_DIR'):
     os.environ['GATOR_WORKBENCH_SETTINGS_DIR'] = tempfile.mkdtemp(prefix='gator-wb-helpers-settings-')
+# The run adapter's state folder likewise (record 7.490): unset, it is the user's real one,
+# ~/.local/state/gator/bridge-state, where a real run's session lock is, and what these helpers drive writes there.
+if not os.environ.get('GATOR_BRIDGE_STATE_DIR'):
+    os.environ['GATOR_BRIDGE_STATE_DIR'] = str(Path(os.environ['GATOR_WORKBENCH_SETTINGS_DIR']) / '_bridge_state')
 
 import pytest
 
@@ -180,8 +184,11 @@ def make_config(root, task=MOCK_TASK, *, threshold=0.95, run=None, output=None, 
     raw['targets'][0]['lower'] = threshold
     raw['run'].update(dict(max_evaluations=20, seed=11, network=dict(SMALL_NET)), **(run or {}))
     raw['run']['advanced'] = dict(dict(batch_size=4, warmup_transitions=4, episode_length=3), **(advanced or {}))
+    # min_free_bytes=0: a run does not start with less than 1 GiB free on its output file system (engine.py), and
+    # pytest's temporary folder may be a small tmpfs or on a nearly full disk (record 7.490). The limit itself:
+    # test_wb_engine.py, test_too_little_free_space_stops_a_run_before_its_first_evaluation.
     raw['output'] = dict(dict(output_root=str(root), experiment_name='t', flush_every_evaluations=5,
-                              checkpoint_every_evaluations=None), **(output or {}))
+                              checkpoint_every_evaluations=None, min_free_bytes=0), **(output or {}))
     if research:
         raw['research'] = research
     if project:
@@ -189,6 +196,121 @@ def make_config(root, task=MOCK_TASK, *, threshold=0.95, run=None, output=None, 
     if mutate:
         mutate(raw)
     return schema.WorkbenchConfig.model_validate(raw)
+
+
+def baselines_without_space_limit(monkeypatch):
+    """The baseline a saved task starts is built by the product, with its free-space limit of 1 GiB on the output file
+    system (schema.OutputSettings.min_free_bytes), and pytest's temporary folder may have less (record 7.490): in the
+    calling test it has no limit, as a `make_config` run. The limit itself: test_wb_engine.py."""
+    from gator_workbench.api import task_baseline
+    built = task_baseline.configuration
+
+    def configuration(*args, **kwargs):
+        config = built(*args, **kwargs)
+        config.output.min_free_bytes = 0
+        return config
+
+    monkeypatch.setattr(task_baseline, 'configuration', configuration)
+
+
+def plain_path(path):
+    """`path` where the product takes it as a path on a simulator host: letters, digits and _ . / + - only
+    (pdk_record.REMOTE_PATH). Elsewhere the test is skipped, with the reason: pytest's temporary folder is under the
+    user's name and TMPDIR, and either may hold a space or an @ (a name from a directory service, a folder of a Windows
+    profile: record 7.490)."""
+    from gator_workbench.pdk_record import REMOTE_PATH
+    if not REMOTE_PATH.match(str(path)):
+        pytest.skip('the product reads a model file only at a plain path (letters, digits and _ . / + -), and '
+                    f"pytest's temporary folder is not one: {path}. Give pytest another: --basetemp=<folder>")
+    return path
+
+
+def runnable(program):
+    """`program`, a stand-in a test has written, made executable. Where it cannot be run all the same - pytest's
+    temporary folder on a file system mounted noexec, as a hardened /tmp is - the calling test is skipped and says so
+    (record 7.490: 13 tests failed there, most with a bare 'Permission denied' or 'not installed')."""
+    program.chmod(0o755)
+    if not os.access(program, os.X_OK):
+        pytest.skip("a program cannot be run from pytest's temporary folder (a file system mounted noexec?): "
+                    f'{program}. Give pytest another folder: --basetemp=<folder>')
+    return program
+
+
+def holder_of(lock):
+    """Another process that holds the flock on `lock`: a run, as the lock's reader sees one. It ends when it is killed,
+    and when its input closes - also when pytest itself is killed, which left a `sleep 60` behind (record 7.490)."""
+    import subprocess
+    Path(lock).parent.mkdir(parents=True, exist_ok=True)
+    program = ('import fcntl, sys\nf = open(sys.argv[1], "a+")\nfcntl.flock(f, fcntl.LOCK_EX)\n'
+               'print("held", flush=True)\nsys.stdin.read()')
+    process = subprocess.Popen([sys.executable, '-c', program, str(lock)], stdin=subprocess.PIPE,
+                               stdout=subprocess.PIPE, text=True)
+    assert process.stdout.readline() == 'held\n'
+    return process
+
+
+def flock_program():
+    """Skip the calling test, with the reason, where the flock program a shell queue takes its lock with is missing."""
+    import shutil
+    if shutil.which('flock') is None:
+        pytest.skip('the flock program (util-linux) is not installed')
+
+
+# What docs/workbench.md says a shell queue does. flock(1) takes the lock and ends at once; the shell keeps it.
+SHELL_QUEUE = 'exec 9>>"$1"; flock -n 9 || exit 3; echo held; read line'
+
+
+def shell_queue(lock):
+    """A queue that holds `lock` as a shell queue does (`SHELL_QUEUE`), until it is killed or its input closes.
+    /proc/locks then names flock(1), which has ended - in a pid namespace of its own (a container, WSL) it has no line
+    at all - while the shell keeps the lock (record 7.490). The calling test is skipped where the flock program is
+    missing."""
+    import subprocess
+    flock_program()
+    Path(lock).parent.mkdir(parents=True, exist_ok=True)
+    process = subprocess.Popen(['sh', '-c', SHELL_QUEUE, 'sh', str(lock)], stdin=subprocess.PIPE,
+                               stdout=subprocess.PIPE, text=True)
+    assert process.stdout.readline() == 'held\n'
+    return process
+
+
+def let_go(*processes):
+    """End the holders `processes` and wait for them; their pipes are closed."""
+    for process in processes:
+        process.kill()
+        process.wait()
+        for stream in (process.stdin, process.stdout):
+            if stream is not None:
+                stream.close()
+
+
+_NAMESPACES = dict(pid=('--pid', '--fork', '--mount-proc'), mount=('--mount',))
+
+
+def in_namespace(kind, script, *arguments):
+    """What the Python text `script` prints as its last line (one JSON value) when it runs in a namespace of its own:
+    `kind` 'pid' (its own process numbers and /proc, as a container and a WSL distribution have) or 'mount' (its own
+    mounts: it may mount file systems nobody else sees). Made with `unshare` and a user namespace, so that no rights
+    are needed. The calling test is skipped, with the reason, where such a namespace cannot be made - no unshare
+    program, user namespaces switched off, a container that hides parts of /proc - and where the script says that it
+    cannot do its work (exit status 77 after one line)."""
+    import shutil
+    import subprocess
+    if shutil.which('unshare') is None:
+        pytest.skip('the unshare program (util-linux) is not installed')
+    command = ['unshare', '--user', '--map-root-user', *_NAMESPACES[kind]]
+    probe = subprocess.run([*command, 'true'], capture_output=True, text=True)
+    if probe.returncode:
+        pytest.skip(f'a {kind} namespace of its own cannot be made here: '
+                    + (probe.stderr.strip().splitlines() or ['unshare refused'])[-1])
+    source = os.pathsep.join(filter(None, [str(REPO / 'src'), os.environ.get('PYTHONPATH')]))
+    done = subprocess.run([*command, sys.executable, '-c', script, *map(str, arguments)], capture_output=True,
+                          text=True, timeout=180, env=dict(os.environ, PYTHONPATH=source))
+    if done.returncode == 77:
+        pytest.skip(f'not possible in the {kind} namespace made here: '
+                    + (done.stdout.strip().splitlines() or ['it did not say why'])[-1])
+    assert done.returncode == 0, (done.stdout[-1000:], done.stderr[-3000:])
+    return json.loads(done.stdout.strip().splitlines()[-1])
 
 
 def roots_for(root):

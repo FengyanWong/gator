@@ -328,14 +328,18 @@ def plan(run_dir, *, designs=MAX_DESIGNS) -> dict:
 # ================================================================================ starting one
 def bridge_busy(profile_id=None, task_key=None) -> bool:
     """A real run or real check holds the lock of the Virtuoso session this run's connection reaches, or the lock of
-    its cell (record 7.311; the same files every real task takes). Without arguments: the first session's lock."""
-    if profile_id is None and task_key is None:
-        return RunLock.held(bridge_session_lock())
+    its cell (record 7.311; the same files every real task takes). Without arguments: the first session's lock.
+    Looked at without taking either lock (`consistency.lock_held`, record 7.491): their takers - a run's adapter at its
+    connect, Save task's write - wait for nothing, and the shared lock `RunLock.held` took for a moment refused one
+    that came in that moment."""
     # lazy: consistency imports the saved-task readers, which a mock check never needs
-    from .consistency import task_locks
+    from .consistency import lock_held, one_reading, task_locks
+    if profile_id is None and task_key is None:
+        return lock_held(bridge_session_lock())
     from .profile_store import profile_entry  # lazy: as above
     entry = profile_entry(task_key.partition(':')[2]) if task_key else None
-    return any(lock is not None and RunLock.held(lock) for lock in task_locks(profile_id, entry))
+    with one_reading():                                    # the two looks share one reading of the descriptors
+        return any(lock is not None and lock_held(lock) for lock in task_locks(profile_id, entry))
 
 
 def live_checks(run_dir) -> list:

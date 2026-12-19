@@ -16,7 +16,7 @@ its top). There is no `AGENTS.md`.
    lives (button, code, route, entries, tests, checks): `docs/functionality-reference.md`; when you add, change or
    remove a function, change its row there as well. The page, code and records use the words defined in
    `docs/glossary.md`. A new entry
-   goes at the end of the open log file `docs/workbench-log/7.479-and-later.md`, plus its one-line row in the index;
+   goes at the end of the open log file `docs/workbench-log/7.491-and-later.md`, plus its one-line row in the index;
    a new commit row goes at the end of the commit table in `docs/workbench-log/record-history.md`.
 2. Preserve uncommitted user work. Never commit, push or reset without being asked. Several sessions
    share this working tree and its git index: stage explicit paths only, never `git add -A`. A bare `git commit`
@@ -84,18 +84,38 @@ backend, export `GATOR_WORKBENCH_URL` AND add it to `WSLENV` (`WSLENV=GATOR_WORK
 that the Windows-side browser never receives it and the check silently uses 8765).
 
 Tests must never touch real settings: `GATOR_WORKBENCH_SETTINGS_DIR` redirects
-`configs/local/workbench/` (the test suite sets it; it also reaches worker/probe subprocesses).
-A scratch script that prepares a run must set it too - `tests/workbench/helpers.py` does so when
+`configs/local/workbench/` and `GATOR_BRIDGE_STATE_DIR` the run adapter's state folder
+(`~/.local/state/gator/bridge-state`). The test suite sets both to folders of its own as `tests/conftest.py` is
+imported, also when the shell exports them (record 7.490), and they reach worker/probe subprocesses.
+`tests/conftest.py` removes the product's other `GATOR_*` switches from the tests' environment: name a new one there
+(`CLEARED_SWITCHES`) or `tests/workbench/test_wb_isolation.py` fails. A test that makes a stand-in program uses
+`helpers.runnable`, and one that starts a run uses `helpers.make_config` (no free-space limit).
+When one pytest command names files of both `tests/` and `tests/workbench`, name those of `tests/` first or last:
+pytest 9.1 drops the workbench fixtures for a `tests/workbench` argument that follows a whole file of `tests/` named
+after another `tests/workbench` argument, and those tests are refused with an error that says so (record 7.490).
+The test session also keeps git from rewriting the shared index (`GIT_OPTIONAL_LOCKS=0`, `diff.autoRefreshIndex=false`
+for every process the tests start). A test that opens one of the optimizer's Unix sockets (a recording service, a
+preparation session) asks for `room_for_recording_socket` or `room_for_preparation_socket` (`tests/conftest.py`): it is
+then skipped where the system temporary folder's path is too long for the socket.
+A scratch script that prepares a run must set both too - `tests/workbench/helpers.py` does so when
 imported, but a script using `gator_workbench` directly writes the user's live settings otherwise.
 `/mnt/d` is a 9p mount: a `stat` right after an atomic rename can transiently fail; use
 `gator_workbench.storage.atomic` for writes.
 
-GitHub runs the README's steps 2 to 4 (install, page build, the full regression with `-n 4`) at every push and pull
-request: `.github/workflows/tests.yml`, on Ubuntu 24.04 with Python 3.10, Node.js 24 and ngspice from apt (record
-7.483). When the README's install or test commands, the extras in `pyproject.toml` or `constraints.txt` change, change
-the workflow in the same commit. Its second test step runs the tests that failed once more, one at a time, because
-a few tests fail by timing on a busy machine (records 7.196 and 7.437); it keeps `--dist loadgroup`, without which
-`--last-failed` does not find a grouped test again and passes without running it. Pushing a changed workflow file
-needs a token with the `workflow` scope (`gh auth status`). `CITATION.cff` says how to cite GATOR: keep it and the
-README's "Citing and licence" saying the same. The version in `pyproject.toml` stays 0.1.0 as long as
-`src/analog_optimizer/__init__.py` says 0.1.0: that file is under the source digest.
+GitHub runs the README's steps 2 to 4 (install, page build, the full regression with `-n 4`) and the page's unit tests
+(`npm run test:unit`) at every push and pull request: `.github/workflows/tests.yml`, on Ubuntu 24.04 with Python 3.10,
+Node.js 24 and ngspice from apt (records 7.483 and 7.485). `.github/workflows/tests-weekly.yml` runs the same steps
+every Monday on the newest commit of `main`, to catch a new release of a library that `constraints.txt` does not pin;
+a schedule works only from the file on `main`, and GitHub switches it off after 60 days without activity in the
+repository ("Enable workflow" on the Actions tab). When the README's install or test commands, the `test:unit` script
+in `frontend/package.json`, the extras in `pyproject.toml` or `constraints.txt` change, change `tests.yml` in the same
+commit. Its second test step runs the tests that failed once more, one at a time, because a few tests failed by timing
+on a busy machine (records 7.196 and 7.437; records 7.487 and 7.488 removed the five known causes, and the step stays
+for the next one); it keeps `--dist loadgroup`, without which `--last-failed` does not find a grouped test again and
+passes without running it. A step before the tests lets an ordinary user make namespaces
+(`kernel.apparmor_restrict_unprivileged_userns=0`): without it the seven tests of `test_wb_lock_look.py` that make a
+process namespace or an overlay of their own are skipped there (record 7.490). Pushing a changed workflow file needs
+a token with the `workflow` scope (`gh auth status`).
+`CITATION.cff` says how to cite GATOR: keep it and the README's "Citing and licence" saying the same. The version in
+`pyproject.toml` stays 0.1.0 as long as `src/analog_optimizer/__init__.py` says 0.1.0: that file is under the source
+digest.

@@ -66,7 +66,9 @@ What it does not do, and what it needs:
 - The neural network cannot take a current as a parameter yet.
 - A design with a missing measurement counts as a failure, and five failures in a row end a run. You can change that
   number under Limits in Run configuration.
-- The server has no login. It listens only on its own machine unless you start it with another `--host`.
+- The server has no login. It listens only on its own machine unless you start it with another `--host`. With the
+  default `--host`, it also refuses requests to start a run or change a task that a web page of another site sends
+  through your browser. No other site can show the page inside its own to catch your clicks.
 - The page has an Agent tab, which is optional and only advises. A suggestion goes through the normal editor as one
   change that you can undo, and the Agent never starts a simulation. Its advice on parameter setup and optimisation
   settings comes from a local language model, an NVIDIA Nemotron model on your own GPU, run through a pinned
@@ -132,10 +134,13 @@ A saved model loads only under the versions it was saved with. That is why [cons
 the exact torch, torch-geometric, numpy and networkx versions. The pinned `torch==2.14.0+cpu` exists only on PyTorch's
 CPU index, so torch is installed from there first.
 
-GitHub repeats steps 2 to 4 on its own machine at every push and pull request, with ngspice installed. If a test
-fails there while the other test processes are running, it is run once more by itself before the test run counts as
-failed. The steps are in [the workflow file](.github/workflows/tests.yml); the results are on the repository's
-Actions tab.
+GitHub repeats steps 2 to 4 on its own machine at every push and pull request, with ngspice installed, and runs the
+page's own tests there too. If a test fails there while the other test processes are running, it is run once more
+by itself before the test run counts as failed. Once a week GitHub does the same for the code on the `main` branch.
+The weekly run is there because an install takes the newest allowed release of every Python library that
+[constraints.txt](constraints.txt) does not pin, and a new release can make the tests fail on a day without a push.
+The steps are in [the workflow file](.github/workflows/tests.yml); the results are on the repository's Actions
+tab.
 
 </details>
 
@@ -314,7 +319,7 @@ The code has three parts: the browser page in [frontend/](frontend/), its server
 | [docs/](docs/README.md) | The written record: references, plans with their outcomes, and a dated record of every change and experiment, listed in the [index of records](docs/frontend_implementation_status.md). [README history](docs/history-readme-milestones.md) keeps the first README's milestones. |
 | [.agents/](.agents/), [CLAUDE.md](CLAUDE.md), [the specification](docs/workbench-specification.md) | The research contracts, the working rules and the workbench's specification, written for the coding agents that helped build GATOR. |
 | [pyproject.toml](pyproject.toml), [constraints.txt](constraints.txt) | Dependencies, and the exact versions that saved models need. |
-| [.github/](.github/workflows/tests.yml) | The test run GitHub starts at every push and pull request: the install, build and test steps of this README. |
+| [.github/](.github/workflows/tests.yml) | The test run GitHub starts at every push and pull request, and once a week: the install, build and test steps of this README, and the page's own tests. |
 | [CITATION.cff](CITATION.cff) | How to cite GATOR, in the form that GitHub and reference managers read. |
 
 </details>

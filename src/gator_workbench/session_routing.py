@@ -24,12 +24,13 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
+import os
 import threading
 import time
 import uuid
 
 from . import cell_hold, connection, profile_store
-from .consistency import lock_holder
+from .consistency import lock_holder, one_reading
 from .paths import bridge_cell_lock, bridge_session_dir, bridge_state_dir
 from .security import redact
 from .task_registry import REAL_PROFILES
@@ -93,17 +94,27 @@ def _clock(seconds_ago=0.) -> str:
 
 
 def _alive(pid) -> bool:
-    """Whether process `pid` still runs (a zombie, ended but not yet collected, does not)."""
+    """Whether process `pid` still runs: while any of its threads does - one whose first thread has ended says "Z" for
+    that thread alone (the fourth review of record 7.490) -; a zombie, ended but not yet collected, does not. A thread's
+    stat is read as bytes: a name the kernel cut inside a character is not UTF-8 (the third review)."""
     try:
-        state = Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[0]
-    except (OSError, IndexError):
+        threads = os.listdir(f'/proc/{pid}/task')
+    except OSError:
         return False
-    return state != 'Z'
+    for thread in threads:
+        try:
+            if Path(f'/proc/{pid}/task/{thread}/stat').read_bytes().rsplit(b')', 1)[1].split()[0] != b'Z':
+                return True
+        except (OSError, IndexError):
+            pass
+    return False
 
 
 def _state(session, now):
     """free, busy (its lock or its queue lock is held: by whom) or starting (reserved for a run started here a moment
-    ago). Under the guard."""
+    ago). Under the guard. A lock of which nothing can be said (`lock_holder` gives None: not Linux, a /proc without
+    its list of locks) counts as free: the work that is sent there takes the lock itself, and is refused if it is
+    held."""
     holder = lock_holder(Path(session['lock']))
     item = _RESERVED.get(session['lock'])
     if item is not None and (now > item['until'] or (item['attached'] and (holder or not _alive(item['pid'])))):
@@ -131,8 +142,12 @@ def _status(monitor, profile_id):
         return None
 
 
+@one_reading()
 def _free(sessions, cell, root) -> list:
-    """Every session's state now, and the free ones; the refusals that need no Virtuoso. Under the guard."""
+    """Every session's state now, and the free ones; the refusals that need no Virtuoso. Under the guard. The locks of
+    one call - each session's, its queue's, the cell's - are answered from one reading of the processes' descriptors
+    where a look needs them (`consistency.one_reading`; without it each look at a free lock read them: five readings
+    for five looks)."""
     now = time.monotonic()
     for session in sessions:
         session['state'], session['holder'] = _state(session, now)

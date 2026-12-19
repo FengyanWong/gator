@@ -72,12 +72,50 @@ backends use an empty one, record 7.276).
 `--connection-check-on-start` runs one cheap connection check at start (off by default, see
 "Connecting from the panel").
 
+**Who the backend answers (records 7.117, 7.485 and 7.486).** Two checks run before any route (`api/app.py`). First
+the Host check: a request is answered only under the names the backend is served on, the loopback names and the
+`--host`; any other Host header is answered 400. It refuses a page whose name was made to resolve to this machine (DNS
+rebinding). A wildcard `--host` (`0.0.0.0`, `::`) checks no name, so there such a page is not refused: to the browser
+it is the backend's own page, and the second check lets it pass. Then the cross-site check (`cross_site_write`) looks
+at every request that may change something, that is any method but GET, HEAD and OPTIONS. Such a request is refused
+with 403, and changes nothing, when the browser sent it for a web page of another site or of another program on this
+machine. The browser says so in the `Sec-Fetch-Site` header; where it sends none (plain http under a machine name, an
+old browser), the `Origin` header must name the address the request was sent to. The page that the backend serves
+passes, and so does the page behind the Vite proxy of `npm run dev` and of the browser checks. A request without these
+headers passes too: it comes from no browser (curl, a script, the tests, an agent's command line). The cross-site
+check also runs under a wildcard `--host`. The page shows the refusal's message (code `cross_site_request`). Reading
+is not checked, with one exception (record 7.486): the first `GET /api/local-agent` starts the local Agent's one-time
+install, so every GET or HEAD of that address must come from the page itself. Where the browser sends
+`Sec-Fetch-Site`, as a current browser does at the default `--host`, only `same-origin` passes: `none` also marks a
+link opened from mail or chat, even one that another site redirected there. An image's request sends no `Origin`, so
+under plain http with a machine name, or in an old browser, such a request passes as a command line does. A second
+defence is FastAPI's own. From 0.132 it reads no body that comes without any Content-Type as JSON, and from 0.65.2 it
+has read no `text/plain` body as JSON; those are the only forms in which a page of another site can send JSON without
+the browser asking the backend first. `pyproject.toml` asks for FastAPI 0.133 or later and Starlette 1.7 or later,
+whose Host check also accepts an IPv6 address such as `[::1]:8765`.
+
+**What another site cannot do with the page (record 7.486).** Every answer of the backend carries
+`X-Frame-Options: DENY` and `Content-Security-Policy: frame-ancestors 'none'`, the 500 of an unexpected error
+included. So no page of another site can show the workbench inside its own and lure the user's clicks into it: those
+clicks would be the workbench page's own requests, which the cross-site check lets pass. The page of `npm run dev` and
+`vite preview` comes from Vite and carries neither header. FastAPI's documentation pages (`/api/docs`, `/redoc`) are
+off: they loaded their scripts from a CDN into the backend's address, where the cross-site check takes every script
+for the page's own. The API schema (OpenAPI) stays at `/api/openapi.json`.
+
 Start-up takes about 2 s before the port opens: the backend imports torch / torch_geometric once,
 in one thread, before it serves anything (`gator_workbench.preload`). Importing them on first use
 let two parallel first requests corrupt the import, and every later static validation then
 answered 500 until a restart.
 The preload list also explicitly includes `pyarrow.compute`, used when selecting archived replay records
 (record 7.366), so this lazy import is covered by the same startup checks.
+
+**The system temporary folder needs a short path (record 7.490).** The preparation session of a real run and the
+optimizer's recording service each open a Unix socket in the system temporary folder (`TMPDIR`, else `/tmp`):
+`gator-preparation-<32 characters>.sock` and `gator-writer-<32 characters>.sock`. A socket's path holds 107 bytes, so
+the folder's path may have at most 51 bytes for a real run and 56 for a recording run (tried: 51 and 56 work, 52 and
+57 do not). With a longer one the session does not start: `OSError: AF_UNIX path too long` in the process that
+would serve it, `EOFError` in the one that waits for it. `/tmp` is far below the limit; a per-job folder of a cluster
+may not be. Both sockets are made in the optimizer package (`native_preparation.py`, `recording/store.py`).
 
 UI development: `cd frontend && npm run dev` (Vite on 127.0.0.1:5173, proxying `/api`).
 
@@ -263,7 +301,10 @@ started with." - branch record SIF-72). Run configuration's model line and this 
 * Whether a run's worker is alive is read from its lock at every status read (`RunLock.held`). The test asks for a
   shared lock, so reads at the same moment never take each other for a worker (record 7.134). An exclusive test did:
   for an instant after an Abort the header went back from "Start" to "Aborting...", and a Start or Resume could be
-  refused as "already running". Starting or resuming waits up to 0.2 s for such a read to let go.
+  refused as "already running". Starting or resuming waits up to 0.2 s for such a read to let go. A Virtuoso session's
+  lock and a cell's are not tested so: whoever takes them - a run's adapter at its connect, Save task's write - waits
+  for nothing, so Corner check's busy test and Save folders look at them without taking them (record 7.491;
+  § Connection profiles, "Who asks the look").
 
 Browser checks: `frontend/scripts/run_control_check.mjs` (fixtures only, safe next to a live run) and
 `frontend/scripts/run_control_live_check.mjs` (real MOCK worker; needs a scratch backend, refuses port 8765).
@@ -1483,15 +1524,89 @@ and it was asked first, at every gate - about ten times in one Save task.
 
 Since record 7.478 the question goes to the lock of the connection's Virtuoso session before any run is looked at.
 Every real run, corner check and task save holds that lock for as long as it works in the session, so while nobody
-holds it no run works on the connection, and that is the answer at once: one read of `/proc/locks`, without taking
-the lock. The look had grown with the run list. With 826 runs under the output root it took 5-10 s, and 12-26 s
-after a start of the backend, and every connection test, check and gate began with it - the test the page makes
-when it opens too - where the test itself takes 0.7 s. The backend's log of its checks never showed that: it times
-a test after the look. A connection test now takes about as long as the test itself. The runs are still looked at
-while the lock is held (the answer then names the run, and serves 3 s as before) and where there is no such lock to
-ask: an ngspice connection, a Virtuoso connection without a bridge settings file, a machine without `/proc/locks`.
+holds it no run works on the connection, and that is the answer at once, without taking the lock: two readings of
+`/proc/locks` and, since record 7.490, one of the descriptors of the processes this user may read (milliseconds, below).
+The look had grown with the run list. With 826 runs under the output root it took 5-10 s, and 12-26 s after a start of
+the backend, and every connection test, check and gate began with it - the test the page makes when it opens too - where
+the test itself takes 0.7 s. The backend's log of its checks never showed that: it times a test after the look. A
+connection test now takes about as long as the test itself. The runs are still looked at while the lock is held (the
+answer then names the run, and serves 3 s as before) and where there is no such lock to ask: an ngspice connection, a
+Virtuoso connection without a bridge settings file, a machine without `/proc/locks` where no process is seen to keep the
+lock.
 One thing differs: a run whose worker has started but does not hold the session lock yet is not yet a run that
 works on the connection. It has not contacted Virtuoso yet either.
+
+The look is made in up to three steps, each only where the one before cannot say; the second, which reads what every
+process has open, is the dear one (`consistency._look`, record 7.490):
+
+1. `/proc/locks`: the lines with the device `stat()` gives and the inode number the kernel names the file by give the
+   process that TOOK each lock. That number is `stat()`'s except where the device has major number 0 - an overlay, a
+   tmpfs, btrfs -: there it is read from a descriptor of the file (`consistency._kernel_inode`, Linux 5.14), for on
+   an overlay `stat()` gives another one for a file of the lower layer that has two names, once it was opened for
+   writing.
+2. Where the list has no such line, who KEEPS a lock is read from the descriptors of the processes this user may
+   look at (`consistency._keepers`: the `lock:` lines of `/proc/<pid>/fdinfo/<n>`). A lock belongs to an open file,
+   whoever took it, and a keeper seen there is certain. No line does not say by itself that the lock is free. In a
+   pid namespace of its own - a container, and by Microsoft's description a WSL 2 distribution - the kernel leaves
+   out a lock whose taker it cannot number there: one that has ended, and one outside the namespace (`readlink
+   /proc/self/ns/pid` says `pid:[4026531836]` in the initial namespace only). And everywhere a reading can lack the
+   line of a held lock: the kernel hands the list out about a page a read and takes each further read up at a
+   position in it, not at a lock, so when a lock before that position is let go one behind it is never shown
+   (`consistency._lock_list`; tried: 6 readings in 21,822 while 400 other locks came and went, and 3 in 4 where the
+   second review forced it). A reading can also show a lock twice: when the list has grown between two reads, the
+   next read shows again locks that were shown (tried: in a pid namespace of its own a lock held throughout was listed
+   2 to 27 times in 838 of 163,237 readings while 300 locks of the initial namespace came and went, and twice in
+   1,564,481 on a quiet machine). Nothing tells a whole reading from a cut one.
+3. Where no keeper is seen, the list is read once more, and the lines of the device of the file's mount count
+   (`consistency._lock_device`): on btrfs and on an overlay whose layers are on two file systems `/proc/locks` names
+   the file by that device, not by the one `stat()` gives. It names a file of another layer or subvolume with the same
+   inode number alike: such a line counts unless a lock seen on that other file explains it. Each reading is counted
+   on its own; where the two disagree, two more are read, and a taker counts where at least half of the readings
+   leave it a line - a tie counts -, so that one reading which lacks a line or shows one twice is outvoted; a reading
+   that cannot be made counts for nothing.
+
+Reading the descriptors costs about 8 microseconds a descriptor of a file and 3 for any other: 45 ms for 10,900
+descriptors of 300 processes on a loaded machine, 75 ms for 10,089 of 383 processes, 9,036 of them files, on a quiet
+one. A lock that `/proc/locks` does not name as `stat()` names the file - a free one anywhere, and any on btrfs or such
+an overlay - makes the look read them, the gate's question too (`api.app.session_idle`: a median of 1.7 ms among 83
+processes with 190 descriptors, 80 ms beside 300 more that hold 30 files each, where it was 0.07 ms while no line was
+taken for a free lock). One question of the page asks several locks - a look at the sessions each session's and queue's
+and the cell's, Check now's busy step two, up to three times between them for its words - and `consistency.one_reading`
+lets them share one reading; a choice with a cell looks at the sessions twice, before and after Virtuoso is asked about
+the cell, and a look reads them anew where it finds lines that only the descriptors can explain and the reading is older
+than the list. Before `one_reading`, one start in a pid namespace with 300 other processes read them ten times, 0.7 s.
+
+Before record 7.490 a held lock read as free on btrfs and on such an overlay (there 14 tests that hold a lock failed),
+and a lock whose taker had ended had no holder named, in a pid namespace of its own not even a process number: a shell
+queue's lock was never seen ("A queue keeps its session", below). What the look still reads as free although it is held
+(`consistency.lock_pids`): a lock that no process this user may look at is seen to keep, where `/proc/locks` has no line
+for it either - in a container one kept only by another user's processes or by processes outside it, and anywhere one
+whose line the first two readings lack, on btrfs or such an overlay also three of the four - and a flock that a FUSE
+file system keeps in its own server, which the kernel shows nowhere. Which processes are not seen:
+`consistency._locked_descriptors`. What the look cannot tell apart counts as held, and the answer says so: on btrfs or
+such an overlay, a holder whose descriptors cannot be read may hold another file with the same inode number; two
+identical locks on such a file - two shared flocks of one process, OFD locks of two - look like one lock seen through
+two descriptors; and readings may show the line of a lock on such a file more than once - the first two both, or one of
+them and one of the two more then read -, which while other processes take and let go locks fast is no rarity (the third
+review of record 7.490: 85 looks in 13,021 with 400 locks taken and let go 20,000 times a second).
+
+**Who asks the look.** The gate's question (`api.app.session_idle`), the choice of a session (`session_routing`), Check
+now's busy step, and since record 7.491 Corner check's busy test (`corner_check.bridge_busy`: the locks of the run's
+session and of its cell) and Save folders (`bridge_connect.save_directories`: every session's and cell's lock in the
+adapter state folder in use and in the one asked for), these two through `consistency.lock_held`. Until then those two
+asked `RunLock.held`, which takes a shared lock for a moment, and whoever takes a session's or a cell's lock takes it
+with `LOCK_EX | LOCK_NB` and waits for nothing: a real run or corner check at its connect (the cell's lock,
+`cdf_write.cell_lock`, then the optimizer's session lock, which the source digest keeps as it is) and Save task's write
+process, which then said "A real run or a check is using Virtuoso right now". Only the taker of a run's own lock waits
+such a test out (§ Start, Pause, Resume, Abort). Tried in record 7.491, beside a process that took and let go the
+session's and the cell's lock over and over, five runs of 2 s each on a quiet machine: Corner check's busy test, asked
+over and over, refused that process 3,067 times in 1,234,743 takes and Save folders 2,012 times in 1,424,908; looking
+without taking, neither refused it once, in 1,372,260 and 1,346,822 takes. A look costs more than the test did (here
+about 1.5 ms against 0.2 ms: a free lock makes it read the processes' descriptors, above). Where the look cannot say -
+no `/proc/locks` and nobody seen to keep the lock (not Linux, a `/proc` mounted `subset=pid`), a file that cannot be
+looked at, a look that fails - `lock_held` asks the lock as before, so a held lock never reads as free there; only there
+is a lock still taken to look. Any lock counts, a shared one too, which the test read as free. What the look reads as
+free although it is held (above), these two now read so as well; the test, which asked the kernel itself, saw it.
 
 ### Connecting from the panel (added 2026-09-20, user request)
 
@@ -1696,9 +1811,10 @@ The values are stored as a `"directories"` block of `bridge_connection.json`, on
   - Adapter state and Simulator scratch are made when missing and written once;
   - the scratch must not be on a slow mount (9p, drvfs, ...);
   - the bridge checkout must exist.
-* Adapter state does not move while its session lock is held, in the old or the new folder (409 `folder_busy`). Every
-  GATOR process must use the same folder. A process started with other settings (`GATOR_WORKBENCH_SETTINGS_DIR`) reads
-  its own connection file, so give it the same block or set the variable.
+* Adapter state does not move while its session lock is held, in the old or the new folder (409 `folder_busy`): any
+  session's lock or cell's lock there (record 7.311), looked at without taking it since record 7.491 (§ Connection
+  profiles, "Who asks the look"). Every GATOR process must use the same folder. A process started with other settings
+  (`GATOR_WORKBENCH_SETTINGS_DIR`) reads its own connection file, so give it the same block or set the variable.
 * How the file is written:
   - the previous file is kept as `bridge_connection.json.before-<UTC>-folders`;
   - a file that cannot be read is never replaced, and a missing one is made with no connection in it;
@@ -1726,7 +1842,8 @@ A server started before 7.168 answers 404; the window then asks for a restart.
 Code: `directories.py` (the folders, reading, checks), `bridge_connect.save_directories`, and where the folders are used:
 `paths.bridge_state_dir`, `layout.local_scratch`, `bridge_connect.detect_setup`,
 and `bridge_setup` (`_remote_path`, `_ic_folders`, `maestro_netlist`). The window is
-`frontend/src/panels/ConnectionFolders.tsx`. Tests: `tests/workbench/test_wb_directories.py`; browser check
+`frontend/src/panels/ConnectionFolders.tsx`. Tests: `tests/workbench/test_wb_directories.py`, and for the look at the
+locks `tests/workbench/test_wb_lock_probe.py`; browser check
 `connection_panel_check.mjs` ("Folders").
 
 ## Output layout
@@ -2281,8 +2398,10 @@ rule, and stay while a saved configuration still asks for corners, so that it ca
   simulations?"; no = nothing is created), then, as Start does, the connection gate (unknown layers are asked about).
   The check writes each design's widths into the cell with the same adapter a run uses, simulates its five corners,
   and at the end writes the recorded widths back and reads them back; the tab says whether that worked. It is refused
-  while a real run or another check holds Virtuoso. Two failures in a row that are not the design's (timeout, transport,
-  license, simulator) stop it, so no more budget is spent on a broken link; the cell is restored then too.
+  while a real run or another check holds Virtuoso: the lock of its connection's session or of its cell, looked at
+  without taking it since record 7.491 (§ Connection profiles, "Who asks the look"). Two failures in a row that are not
+  the design's (timeout, transport, license, simulator) stop it, so no more budget is spent on a broken link; the cell
+  is restored then too.
 * **MOCK** is free: the toy score has its optimum moved at each corner. It exercises the check, not a circuit.
 * It runs in a process of its own, like a run's worker, so a page reload or a backend restart does not cut it. **Stop**
   ends it after the simulation in flight. While it works the tab reads its progress every 1.5 s; otherwise nothing
@@ -2303,7 +2422,8 @@ rule, and stay while a saved configuration still asks for corners, so that it ca
   simulated a real corner. Real OTA7 corners have been simulated outside this tab: in reward v2's qualification
   (status record 7.95) and in the reward v2.1 gate check (7.108).
 
-Backend: `src/gator_workbench/corner_check.py`; tests `tests/workbench/test_wb_corner_check.py`. Browser check:
+Backend: `src/gator_workbench/corner_check.py`; tests `tests/workbench/test_wb_corner_check.py`, and for the busy test
+`tests/workbench/test_wb_lock_probe.py`. Browser check:
 `frontend/scripts/corner_check_check.mjs` (fixtures only; safe against the live backend).
 
 ## Reward and training conditions
@@ -2886,7 +3006,7 @@ the nonce cache raised like the first, and for a queue the copy of the queue scr
 **Whichever session is free** (2026-10-15, record 7.351; user: "send it to whichever is free"). Since record 7.345 a
 connection's sessions sit under one name (`session_group`); what the page starts there goes to one of them
 (`session_routing.choose`, called by `start_run` and by the Check now and Save task routes):
-- **Free** = nobody holds the session's lock (`consistency.lock_holder`, read from `/proc/locks` without taking it), no
+- **Free** = nobody holds the session's lock (`consistency.lock_holder`, read from `/proc` without taking it), no
   queue holds its queue lock, and no run this backend started a moment ago is still on its way to taking it: a choice
   reserves its session until the run's worker holds the lock or has ended, or the start is refused (at most 10 minutes
   for the start's own checks, then 5 for the worker; a reservation is let go only by its own choice).
@@ -2894,8 +3014,15 @@ connection's sessions sit under one name (`session_group`); what the page starts
   "busy" step says the same.
 - **A queue keeps its session** (`paths.bridge_queue_lock`, `<session folder>/queue.lock`): between two runs of a queue
   the session lock is free for a moment, and work from the page sent there would make the queue's next run fail. A
-  queue holds its session's queue lock for its whole life (a shell queue: `exec 9>>"$QUEUE_LOCK"; flock -n 9`). Round 2's
-  queue of 2026-10-14 is older than this lock and holds none: until it ends, page work on `lab`/`asz` can still meet it.
+  queue holds its session's queue lock for its whole life (a shell queue: `exec 9>>"$QUEUE_LOCK"; flock -n 9`).
+  That line takes the lock in flock(1), which ends at once and leaves the lock to the shell. `/proc/locks` then names
+  a process that has ended, and in a pid namespace of its own (a container, WSL) it has no line for the lock at all:
+  until record 7.490 the look read such a lock as free, and work from the page went into the queue's session. The look
+  now reads who keeps a lock from the processes' descriptors (§ Connection profiles, "The look is made in up to three
+  steps"), and the refusal names the queue's shell: "a queue works in this session, between two of its runs now: a
+  process (process 4711, started 18:49: bash queue.sh ...)".
+  Round 2's queue of 2026-10-14 is older than this lock and holds none: until it ends, page work on `lab`/`asz` can
+  still meet it.
 - **Virtuoso's own lock.** A cell one Virtuoso holds open for editing cannot be written through another (record 7.311;
   record 7.350 met it on the published reference). Before choosing, the sessions whose answer can change the choice - a
   busy one, and the free ones when more than one is free - are asked how they hold the task's cell (`cell_hold.look`,
@@ -3893,10 +4020,13 @@ followed by a look at these helpers, made by Virtuoso itself on its own host. A 
 **no Maestro session and no ADE window open** - then no helper can be in use - and the helper belongs to this Virtuoso
 (or to one that no longer runs), was there right after the close and is still there 3 seconds later; one that is ending
 by itself is left to end. While you keep a Maestro window open, nothing is looked at and nothing is removed. No other
-process is ever touched. What was removed, and how much memory it gave back, is one line in the step's `bridge.log`.
-The look cannot fail the read or write it follows: if it cannot be made, nothing is removed and the work goes on. It
-costs half a second after a close, three when a helper has to be removed, and it runs only when the workbench closes a
-Maestro session - a run started from an older copy of the code does not make it.
+process is touched, but for one case the look cannot tell apart (record 7.490): a Virtuoso of the same user in a
+container of its own on that host. Its helpers name it by its process number inside the container, under which the look
+finds no Virtuoso, so they count as helpers of one that no longer runs. The tests run the look over their own stand-ins
+only. What was removed, and how much memory it gave back, is one line in the step's `bridge.log`. The look cannot fail
+the read or write it follows: if it cannot be made, nothing is removed and the work goes on. It costs half a second
+after a close, three when a helper has to be removed, and it runs only when the workbench closes a Maestro session - a
+run started from an older copy of the code does not make it.
 
 **Starting a circuit that does not start by itself: initial conditions** (added 2026-09-22, user request). An
 oscillator has a symmetric DC operating point and stays in it for the whole simulation, so a ring oscillator measured
@@ -4119,15 +4249,28 @@ it stands and would be refused: set this size to 137.495 um in the cell, or move
 optimizer package's and is unchanged (its source digest); the check asks the package's own legalization, so it says
 exactly what a run would do.
 
-**When another real run holds Virtuoso** (record 7.207). Only one process works in a Virtuoso session at a time, and
-one on a cell: every real run, Corner check and check takes the run adapter's session lock (`session.lock` in the folder
+**When another real run holds Virtuoso** (record 7.207). Only one process works in a Virtuoso session at a time, and one
+on a cell: every real run, Corner check and check takes the run adapter's session lock (`session.lock` in the folder
 "Adapter state"; a second Virtuoso session has its own, and every cell has one - record 7.311). When one of them is
 taken, the check reads nothing from Virtuoso and says so in one step, "Another real run is using Virtuoso": who holds
 the lock (a run started from a workbench page, from a command line, a Corner check, or another check; its process
-number, start time and command line, read from `/proc/locks` without taking the lock) and that nothing in the task needs
-changing - check again when that run has ended. A Start, Baseline simulation or Resume is refused with the same words.
-Before 7.207 this read "The run adapter could not use the working copy ... BlockingIOError" with the advice for a changed
-copy (press Save task), which was wrong: a run started from a command line or another session is not shown on the page.
+number, start time and command line, read from `/proc` without taking the lock, as bytes: the kernel keeps 15 bytes of a
+process's name and may cut a character in two. The process named is one seen to keep the lock, which need not be the one
+that took it: for a shell queue it is the shell, not the flock(1) that has ended. Where none is seen, a living taker
+whose descriptors cannot be read - another user's, as a rule - is named, with the words that it may have left the lock
+to another process; it lives while any of its threads does. For a lane of a run (a process that multiprocessing started)
+the run that started it is named, also through a lane that started the lane - where the lane is that taker, with the
+words that its lane took the lock. Process 1 of a container, also seen from outside it, where it has another number, is
+that run only where it keeps a pipe of the lane's, as whoever started a lane does (a container whose command is the run:
+`gator-workbench run ...`, `python -m gator_workbench.cli run ...`), not a shell that runs the run nor a run that took
+another run's lane over; where what the two have open cannot be read, only where it is a Python program (also one
+started through an emulator) whose command line names a run. A lane whose run, or the lane that started it, has ended
+is named "a lane whose run, or the lane that started it, is no longer there"; a lock that nobody who can be looked at
+keeps - its taker has ended or was never a process here, and the keeper is another user's or outside the container - is
+said to be one, record 7.490) and that nothing in the task needs changing - check again when that run has ended. A
+Start, Baseline simulation or Resume is refused with the same words. Before 7.207 this read "The run adapter could not
+use the working copy ... BlockingIOError" with the advice for a changed copy (press Save task), which was wrong: a run
+started from a command line or another session is not shown on the page.
 
 Not compared: an original cell against a copy the workbench made of it before 2026-09-23. Such a copy was made once,
 and a later change of the original is not taken over. Since then the working copy is the cell you declared, so there
@@ -4679,6 +4822,66 @@ The whole batch took 198 s, instead of about 9 minutes one check after another.
 Connection tests use fake bridge clients and a fake probe process. No test opens an agent CLI or contacts a real
 Virtuoso: the legacy backend CLI launcher is tested with fake CLIs and fake terminals (`test_wb_agent_cli.py`, which also runs a
 start script for real with a fake CLI), and the suite runs with `GATOR_AGENT_CLI_LAUNCH=off`.
+
+The tests take nothing from the machine that runs them beyond the README's install (record 7.490):
+
+- **Folders.** As `tests/conftest.py` is imported, whichever tests are named, every test process (each worker of a
+  parallel run too) points the settings folder and the run adapter's state folder at a folder of its own, also where
+  `GATOR_WORKBENCH_SETTINGS_DIR` or `GATOR_BRIDGE_STATE_DIR` is exported in the shell. An exported folder may be the
+  real one: before, the module-scoped fixtures of three test files wrote its `settings.json`. The folder is removed
+  when the process ends normally; a pytest that is killed (a timeout, a cancelled job) leaves its
+  `gator-wb-test-settings-*` in the system temporary folder. Each test under `tests/workbench` then gets folders of
+  its own, as before, from the fixtures of `tests/workbench/conftest.py`.
+- **A test without those fixtures is refused.** pytest 9.1 drops every fixture of `tests/workbench/conftest.py` for the
+  tests of a later argument when a whole file of `tests/` is named between two arguments under `tests/workbench`
+  (`pytest tests/workbench/a.py tests/b.py tests/workbench/c.py`). Such a test would run without folders of its own
+  and without the guard against a real agent call: it ends as an error that says so and how to name the files (those
+  of `tests/` first or last).
+- **Switches.** The session removes the product's other switches from its environment (`CLEARED_SWITCHES` in
+  `tests/conftest.py`), and sets `GATOR_AGENT_CLI_LAUNCH=off` and the MOCK stand-in's registry whatever the shell
+  exports; a test of a switch sets it itself. `test_wb_isolation.py` reads the product's source and fails when a text
+  in it names a `GATOR_*` variable that the session neither sets nor removes. A name the code would build from parts,
+  or a variable of another prefix, is not seen by that test.
+- **Disk.** A run that a test starts has no free-space limit (`min_free_bytes=0` in `helpers.make_config`). The limit
+  has a test of its own in `test_wb_engine.py`, with a free space of the test's own in place of the machine's: with
+  less free space on its output file system than `output.min_free_bytes` (1 GiB unless the configuration says
+  otherwise) a run dispatches nothing more and ends failed, with the stop reason `insufficient_storage` ("not enough
+  disk space" in the page), at its start and when the disk fills while it works; with the default limit, and with
+  exactly what is free, it goes on.
+- **Git.** No git command of the tests rewrites the repository's index, which several sessions share. A recording run
+  of the optimizer asks `git status` and `git diff` about the repository the tests run from, and both rewrote
+  `.git/index` where a tracked file's time had changed. The session sets `GIT_OPTIONAL_LOCKS=0` and
+  `diff.autoRefreshIndex=false` for its processes and those they start (`tests/conftest.py`).
+- **Paths and names.** A path of the temporary folder is quoted wherever a test writes it into a shell line, and a file
+  name beyond Latin-1 is used only where the locale can hold one.
+- **What a machine may lack.** A test that needs it is skipped and says why: the `git` program (the optimizer's
+  recording runs call it), `flock`, ngspice, gawk or mawk, BoTorch, a bridge checkout, recorded evidence; a temporary
+  folder under a plain path (`helpers.plain_path`: a model library is read only at a path of letters, digits and
+  `_ . / + -`); a temporary folder from which programs can run (`helpers.runnable`: on a file system mounted noexec
+  the tests that write a stand-in program and run it are skipped), and one without a colon in its path (the test
+  that puts it on the `PATH`). `--basetemp=<folder>` gives pytest another temporary folder. One need is of the
+  system temporary folder instead (`TMPDIR`, else `/tmp`), which `--basetemp` does not move: a path of at most 51
+  bytes, 56 for a recording run, for the optimizer's two Unix sockets ("Start", above). The eight tests that open
+  one are skipped where it is longer (`room_for_preparation_socket`, `room_for_recording_socket` in
+  `tests/conftest.py`); `TMPDIR=<folder>` gives another.
+- **Process numbers and mounts.** The suite passes in a pid namespace of its own (a container, WSL), where `/proc/locks`
+  leaves out a lock whose taker has ended: two tests of a shell queue's lock failed there until the look read the
+  processes' descriptors. `test_wb_lock_look.py` makes such a namespace itself - six tests: a shell queue's lock, a
+  `/proc` without its list of locks, a lane whose run has ended in a container whose process 1 is a Python program or a
+  shell (dash and bash, looked at from inside and from outside), a run that is process 1, one that takes another run's
+  lane over, a lane of a lane whose lane between is killed - and an overlay whose layers are two file systems, with
+  `unshare` and a user namespace (`helpers.in_namespace`): the look is shown on the real thing. `test_wb_lock_probe.py`
+  makes two more pid namespaces (record 7.491): a shell queue's session lock, with and without a list of locks, which
+  Corner check's busy test and Save folders see without taking a lock. Where a namespace cannot be made (no `unshare`,
+  user namespaces switched off, a container that hides parts of `/proc`) those nine tests are skipped and say why. A
+  process a test starts to hold a lock ends with its input (`helpers.holder_of`, `helpers.shell_queue`), and the lanes
+  and runs of the lane tests end when the test lets go or after two minutes at most, as does the taker of
+  `test_wb_lock_probe.py`, which takes and lets go a lock over and over: none is left for long when pytest itself is
+  killed.
+- **What is true of the machine is asked of the machine.** The two tests that run the real probe and connect
+  processes expect the reason that holds here for virtuoso-bridge, missing or of another version than the verified
+  one, found without the product (`fakes_connection.bridge_reason_here`): accepting either on every machine let a
+  product pass that names the wrong one.
 
 The header shows blocking issues as a red button, "N blocking issues": a press lists every one of
 them in full (level, where, message), including those that belong to no editor tab; the list

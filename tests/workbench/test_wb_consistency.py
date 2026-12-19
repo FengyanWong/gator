@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from gator_workbench import consistency, profile_preflight, runs, schema, tasks, virtuoso_setup as vs
 from gator_workbench.validation import validate
 from helpers import bridge_is_importable, MOCK_TASK, probe, roots_for, workbench_app   # noqa: F401 - an imported fixture belongs to this module
+from helpers import holder_of, let_go
 from task_save_support import config as cell_config, ready, save, saved_ring, task_config
 from fakes_virtuoso import maestro_netlister, SETUP, setup_writer
 
@@ -158,7 +159,6 @@ def test_a_start_is_refused_on_a_difference_and_the_check_is_recorded_when_it_pa
 def test_a_busy_virtuoso_is_named_and_the_task_is_not_blamed(tmp_path, monkeypatch):
     """Record 7.207: while a command-line run held the adapter's session lock, Check now said "BlockingIOError" with the
     advice for a changed working copy (press Save task). Now it says who holds Virtuoso, and does not even read it."""
-    import subprocess
     from gator_workbench.paths import bridge_state_dir
     cfg = saved_ring(tmp_path)
     # the lock was taken between the look for a holder and the adapter's connect: the adapter's refusal says the same
@@ -171,11 +171,8 @@ def test_a_busy_virtuoso_is_named_and_the_task_is_not_blamed(tmp_path, monkeypat
     lock.parent.mkdir(parents=True, exist_ok=True)
     lock.touch()
     assert consistency.lock_holder(lock) is None and consistency.lock_holder(tmp_path / 'missing') is None
-    holder = subprocess.Popen([sys.executable, '-c', 'import fcntl, sys, time\nf = open(sys.argv[1], "a+")\n'
-                               'fcntl.flock(f, fcntl.LOCK_EX)\nprint("held", flush=True)\ntime.sleep(60)', str(lock)],
-                              stdout=subprocess.PIPE, text=True)
+    holder = holder_of(lock)                        # ends with its input: none is left when pytest itself is killed
     try:
-        assert holder.stdout.readline() == 'held\n'
         assert consistency.lock_holder(lock).startswith(f'a process (process {holder.pid}, started ')
         monkeypatch.setattr(profile_preflight, 'preflight', lambda *a, **kw: pytest.fail('Virtuoso was read while it is busy'))
         result = consistency.check(probe(tmp_path), 'lab', cfg)
@@ -187,9 +184,31 @@ def test_a_busy_virtuoso_is_named_and_the_task_is_not_blamed(tmp_path, monkeypat
             runs.prepare_run(cfg, roots_for(tmp_path), allow_real=True, monitor=probe(tmp_path))
         assert str(refused.value).startswith('Not started: another real run is using Virtuoso')
     finally:
-        holder.kill()
-        holder.wait()
+        let_go(holder)
     assert consistency.lock_holder(lock) is None
+
+
+def test_check_now_reads_the_descriptors_once_for_its_looks_and_its_words(tmp_path, monkeypatch):
+    """Check now looks at the session's lock and the cell's before it reads Virtuoso, and its busy step looks at them
+    again for its words. A look at a free lock reads what every process has open (`consistency.lock_pids`): one
+    reading serves all the looks of one check (`one_reading`; the second review of record 7.490)."""
+    cfg = saved_ring(tmp_path)
+    session, cell = consistency.task_locks('lab', consistency.saved_task(cfg)[1])
+    for lock in (session, cell):
+        lock.parent.mkdir(parents=True, exist_ok=True)
+    session.touch()                                                             # made, and free
+    holder = holder_of(cell)                                                    # the cell is in use elsewhere
+    try:
+        asked, read = [], consistency._locked_descriptors
+        monkeypatch.setattr(consistency, '_locked_descriptors', lambda only=None: asked.append(only) or read(only))
+        monkeypatch.setattr(profile_preflight, 'preflight',
+                            lambda *a, **kw: pytest.fail('Virtuoso was read while it is busy'))
+        result = consistency.check(probe(tmp_path), 'lab', cfg)
+        assert [s['step'] for s in result['steps']] == ['editors', 'busy']
+        assert f'its lock ({cell}) is held by a process (process {holder.pid}, started ' in result['steps'][-1]['detail']
+        assert asked.count(None) == 1, asked
+    finally:
+        let_go(holder)
 
 
 def test_the_processes_that_hold_a_lock_are_listed_without_taking_it(tmp_path, monkeypatch):
@@ -197,7 +216,6 @@ def test_the_processes_that_hold_a_lock_are_listed_without_taking_it(tmp_path, m
     list. The answer tells "nobody" ([]) from "cannot be said here" (None), which `lock_holder` gives as one None."""
     import fcntl
     import os
-    from pathlib import Path
     lock = tmp_path / 'session.lock'
     assert consistency.lock_pids(lock) == []                                    # never made: nobody can hold it
     lock.touch()
@@ -209,10 +227,12 @@ def test_the_processes_that_hold_a_lock_are_listed_without_taking_it(tmp_path, m
         fcntl.flock(stream, fcntl.LOCK_UN)                                      # asking took nothing: it is ours to let go
         assert consistency.lock_pids(lock) == []
     assert consistency.lock_pids(lock / 'below-a-file') is None                 # cannot be looked at
-    read_text = Path.read_text
-    monkeypatch.setattr(Path, 'read_text', lambda self, *args, **kwargs: (_ for _ in ()).throw(OSError('no /proc here'))
-                        if str(self) == '/proc/locks' else read_text(self, *args, **kwargs))
-    assert consistency.lock_pids(lock) is None and consistency.lock_holder(lock) is None      # not Linux
+
+    def no_proc(*arguments):                                                    # not Linux: no list of locks, and no
+        raise FileNotFoundError(2, os.strerror(2), '/proc')                     # processes whose descriptors show one
+    monkeypatch.setattr(consistency, '_lock_list', no_proc)
+    monkeypatch.setattr(consistency, '_locked_descriptors', no_proc)
+    assert consistency.lock_pids(lock) is None and consistency.lock_holder(lock) is None
 
 
 def test_the_check_route_replaces_check_against_virtuoso(tmp_path, monkeypatch):

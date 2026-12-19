@@ -761,7 +761,26 @@ One row per commit, newest last.
 | `a7adcab` | 11-12 14:32 | 7.482 | README: a front page tried on a fresh clone - a picture of the page, ngspice steps that end in a run, limits before install (record 7.482) |
 | `c85862a` | 11-12 14:32 | 7.482 | Record 7.482: the README tried on a fresh clone and made a front page; records 7.480 and 7.481 pushed |
 | `77d98ad` | 11-12 14:32 | 7.483 | A test run on GitHub at every push, a citation file, current package metadata; test.txt removed, the specification moved to docs/ (record 7.483) |
-| `216ba44` | 11-30 16:26 | 7.484 | Fix paired-run outcomes, ngspice peak units, and repeated optimizer settings |
 | `3ba6232` | 11-12 14:32 | 7.483 | Record 7.483: a test run on GitHub, a citation file, current package metadata, the root folder tidied; record 7.482 committed |
+| `72c35f5` | 11-24 19:09 | 7.485 | A write from another site's page is refused; eight tests freed of the machine; the page's unit tests and a weekly run on GitHub (record 7.484) |
+| `f5336a1` | 11-24 19:09 | 7.485 | Record 7.484: a write from another site's page refused, eight tests freed of the machine, the page's unit tests and a weekly run on GitHub; records 7.482 and 7.483 seen on GitHub |
+| `5b7b063` | 11-24 22:30 | 7.486 | Server: the local Agent's first status request, framing and the documentation pages closed to other sites (record 7.485) |
+| `1321609` | 11-24 22:31 | 7.486 | Record 7.485: three cross-site gaps closed (the local Agent's first status request, framing, the documentation pages); the record log rolled over; the push to main refused |
+| `94a09ae` | 11-25 00:44 | 7.487 | Tests: the pause timing test made deterministic, one lane for one cancelled candidate and both lanes held for two (record 7.486) |
+| `be9806f` | 11-25 00:44 | 7.487 | Record 7.486: the pause timing test made deterministic; the engine was right |
+| `98e0b17` | 11-29 19:38 | 7.488 | Tests: the four other timing tests given bounds for a hang, the four-simulator overlap made certain, a sixth timing test fixed (record 7.487) |
+| `216ba44` | 11-30 16:26 | 7.484 | Fix paired-run outcomes, ngspice peak units, and repeated optimizer settings |
 | `f9b0582` | 11-30 16:26 | 7.484 | Record workbench fixes and regression results (7.484) |
-| `192f977` | 12-16 01:58 | 7.485 | README: rewritten in a person's voice; no fact, number, link or command lost (record 7.485) |
+| `9d45004` | 11-29 19:38 | 7.488 | Record 7.487: the four other timing tests given bounds for a hang, the four-simulator overlap made certain, a sixth timing test fixed |
+| `221bb86` | 12-01 18:03 | 7.489 | Merge main (record 7.484) into the branch; this branch's records 7.484-7.487 renumbered 7.485-7.488 |
+| `d662cdd` | 12-01 18:04 | 7.489 | Record 7.489: main's 7.484 and this branch's records merged; the branch's 7.484-7.487 renumbered 7.485-7.488 |
+| `5bda243` | 12-01 19:15 | 7.490 | Lock look: a held lock seen where stat() and /proc/locks name other devices, and a shell queue's lock; the Maestro helper tests touch only their own processes (record 7.490) |
+| `ced7e2e` | 12-08 15:52 | 7.490 | Lock look: the keeper of a lock read from the processes' descriptors, so a held lock is seen in a container too; the tests take no folder, switch or program from the machine (record 7.490) |
+| `332046e` | 12-08 16:22 | 7.490 | Tests: what is true of the machine is asked of the machine, the free-space limit shown on both sides, no rewrite of the shared git index, a long temporary path skipped with its reason (record 7.490) |
+| `fea05ce` | 12-08 22:25 | 7.490 | Lock look after the second, third and fourth reviews: the descriptors asked wherever /proc/locks does not name the file, a faulty reading outvoted, one reading of the descriptors per look, stat read as bytes, a lane's run and process 1 named right (record 7.490) |
+| `e242d6a` | 12-08 22:44 | 7.490 | Tests: a made-up line of /proc/locks gets a new line number only, not the device's "1:" as well, so the lock-look test of two takers passes on a disk's first partition (record 7.490) |
+| `cb594d2` | 12-09 00:08 | 7.490 | Lock look after the fifth review: process 1 told by its NSpid line and tied to a lane by a pipe, command lines read from a thread, a lane only what multiprocessing started, new words for a lane left behind (record 7.490) |
+| `7d60f44` | 12-09 01:36 | 7.490 | Tests: the shell test of a lane taken over keeps the program's name out of the quotes, so it passes where the temporary path holds a space, and the first-thread test's processes end within two minutes (record 7.490) |
+| `34c2782` | 12-09 02:18 | 7.490 | Record 7.490: a held session lock seen where stat() and /proc/locks name other devices, and in a container; the tests take no folder, switch or program from the machine; the record log rolled over |
+| `0842cfa` | 12-10 15:06 | 7.491 | Session and cell locks looked at without taking them: Corner check's busy test and Save folders no longer refuse a run or a task save that takes one in that moment (record 7.491) |
+| `192f977` | 12-16 01:58 | 7.492 | README: rewritten in a person's voice; no fact, number, link or command lost (record 7.485) |

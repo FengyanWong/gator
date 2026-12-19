@@ -43,7 +43,6 @@ import time
 
 from . import connection, directories, ngspice_link
 from .paths import append_local_log, bridge_locks, repo_root
-from .run_lock import RunLock
 from .security import redact, skill_string
 from .storage.atomic import read_json, write_json
 from .storage.dataset import utcnow
@@ -415,9 +414,10 @@ def save_directories(values) -> dict:
     and written once - and nothing is stored unless all pass. Stored in the connection file's "directories" block, only
     the values that differ from the defaults; the connections are left as they are, the previous file is kept as a
     copy, a file that is not a readable connection file is never replaced, a missing one is made with no connection.
-    The adapter state folder does not change while its session lock is held (a run, a corner check or Save task), nor
-    while GATOR_BRIDGE_STATE_DIR decides it. A value of the file that fails its check is dropped when the block is
-    written again; names this backend does not know are kept."""
+    The adapter state folder does not change while its session lock is held (a run, a corner check or Save task) - a
+    lock of the folder in use or of the one asked for, looked at without taking it (`consistency.lock_held`, record
+    7.491) -, nor while GATOR_BRIDGE_STATE_DIR decides it. A value of the file that fails its check is dropped when the
+    block is written again; names this backend does not know are kept."""
     if not isinstance(values, dict):
         raise ValueError('values must map each folder to a path, or to null for its default')
     with _CREATE_LOCK:
@@ -440,13 +440,17 @@ def save_directories(values) -> dict:
             if key in wanted and field.side == directories.LOCAL:
                 directories.check_local(key, wanted[key])
         if 'adapter_state' in changed:
+            # lazy: consistency imports the saved-task readers, which the connect process never needs
+            from .consistency import lock_held, one_reading
             default = directories.FIELDS['adapter_state'].default
-            for folder in {current.get('adapter_state') or default, wanted.get('adapter_state') or default}:
-                # every Virtuoso session's lock and every cell's (record 7.311), not the first session's alone
-                if any(RunLock.held(lock) for lock in bridge_locks(Path(folder).expanduser())):
-                    raise FolderBusy(
-                        f'A run, a corner check or a task save holds the adapter\'s session lock in {folder}. '
-                                     'Change the folder once it has finished.')
+            with one_reading():                            # the looks share one reading of the descriptors
+                for folder in {current.get('adapter_state') or default, wanted.get('adapter_state') or default}:
+                    # every Virtuoso session's lock and every cell's (record 7.311), not the first session's alone;
+                    # looked at without taking them (record 7.491): a run that took one in that moment would fail
+                    if any(lock_held(lock) for lock in bridge_locks(Path(folder).expanduser())):
+                        raise FolderBusy(
+                            f'A run, a corner check or a task save holds the adapter\'s session lock in {folder}. '
+                            'Change the folder once it has finished.')
         backup = None
         if changed:
             document = dict(existing) if existing else dict(active=None, profiles={})
